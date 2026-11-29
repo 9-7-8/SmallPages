@@ -510,7 +510,17 @@ ok('a codec that cannot go in the box asked for is refused, with the real list',
 console.log('--- sound inside a video ---');
 
 await load('dc-rec.webm');
-const withSound = await fit({ limit: 0.25, res: 'keep', fps: '10', sound: '64' });
+/* Half a megabyte, not a quarter, and the figure is measured rather than
+   picked. This fixture is 52 frames of flickering noise, which VP9 will not
+   take below about 264 KB however little bitrate it is given — asked for
+   73 kbps it produced 344. At a quarter of a megabyte the limit is under
+   that floor and no ladder can reach it, so the check was asserting
+   something the page cannot do and failed the moment the recorder's
+   wall-clock fixture came out a little longer than usual. Measured on this
+   fixture: 0.25 unreachable, 0.35 reached on the second pass with 23 KB to
+   spare, 0.5 on the first with 49 to 54 KB over five fresh fixtures. The
+   floor itself is checked below, where it belongs. */
+const withSound = await fit({ limit: 0.5, res: 'keep', fps: '10', sound: '64' });
 ok('a recording with sound comes out under the limit', withSound.went.bytes <= withSound.limit,
   `${withSound.went.bytes} vs ${withSound.limit}`);
 ok('the sound is kept, and costs what it said it would',
@@ -588,10 +598,59 @@ ok('the sentence says where the budget went',
 ok('and what to do about it',
   !!hopeless && /(frame rate|split)/.test(hopeless), String(hopeless));
 
-const silenced = await fit({ limit: 0.25, res: 'keep', fps: '10', sound: '0' });
+const silenced = await fit({ limit: 0.5, res: 'keep', fps: '10', sound: '0' });
 ok('dropping the sound makes the picture better off, not just smaller',
   silenced.video.asked > withSound.video.asked,
   `${silenced.video.asked} vs ${withSound.video.asked} bps for the picture`);
+
+/* An encoder has a floor, and noise is where you meet it: below about
+   264 KB this fixture does not go, whatever bitrate it is handed. Every
+   rung then misses, and the only honest thing left is to say so. This is
+   the one case where the page hands over a file that does not fit, and it
+   must not round that off into a success — it was found by a check written
+   on the assumption that it could never happen.
+
+   The limit is 0.12 and not the 0.25 this was first written at, because the
+   fixture is recorded against a wall clock and comes out a little different
+   every run. Measured over five fresh ones: at 0.5 MB it fits every time
+   with 49.5 to 53.6 KB to spare, and at 0.12 MB it misses every time by 134
+   to 140 KB. At 0.25 the output lands within 1% of the line, which is not a
+   check, it is a coin — and it came up tails once in three runs. Neither
+   figure was moved until it went quiet; both were measured first, and each
+   line now sits where nothing plausible crosses it. */
+const floored = await fit({ limit: 0.12, res: 'keep', fps: '10', sound: '64' });
+ok('a limit under what the encoder will go to is not quietly called a success',
+  floored.fits === false && floored.went.bytes > floored.limit,
+  `${floored.went.bytes} vs ${floored.limit}, fits ${floored.fits}`);
+ok('and the line on screen says how far over it is and what to do',
+  /still over/.test(floored.status) && /[Ss]plit/.test(floored.status), floored.status);
+/* What meeting the floor looks like from outside: the ladder asks for 120,
+   96 and 74 kbps — a range of 1.62 to 1 — and the three files come back
+   within 8% of each other, because at this bitrate almost none of the file
+   is the bitrate any more. A ladder still doing useful work spreads much
+   wider than that; `withSound` just above asks over a 1.61 range and spans
+   16%. If this ever comes back loose it means the fixture got easier and
+   the limit above is no longer under the floor. */
+const spread = floored.tries[0].size / floored.tries[floored.tries.length - 1].size;
+ok('and the ladder really was against the floor, not merely unlucky',
+  spread < 1.15,
+  `${spread.toFixed(3)} across ` + JSON.stringify(floored.tries.map((t) => t.size)));
+/* Aiming again is the expensive thing — another read of the whole video —
+   and the first pass has already measured what this footage does with a
+   bitrate. Here that measurement puts the bitrate which would fit below
+   MIN_VIDEO_BITRATE, the 24 kbps under which the page will not hand over a
+   picture at all, so there is nothing left to aim at and it does not spend
+   the read. The case where it does aim again, and the second ladder lands,
+   is checked further down with the static GIF. */
+ok('and it did not spend a second read it had already measured as hopeless',
+  floored.video.passes === 1 && floored.tries.length === 3,
+  `${floored.video.passes} passes, ${floored.tries.length} rungs`);
+/* A null measurement beside the real one: the same page, the same fixture,
+   a limit it can meet. Without this the checks above would all still pass
+   if the page had simply stopped fitting anything at all. */
+ok('and the same clip at a limit it can meet does fit',
+  withSound.fits === true && withSound.went.bytes <= withSound.limit,
+  `${withSound.went.bytes} of ${withSound.limit}`);
 
 /* --------------------------------------------------------- the animation -- */
 
@@ -1342,6 +1401,20 @@ process.exit(done());
  *     the identical breakage. Twice in one file is a pattern rather than a
  *     slip: a check written against a failure path has to survive the
  *     failure.
+ *
+ * Two more went through the floor checks, which were rewritten after the
+ * first version of them asserted the impossible — that a quarter of a
+ * megabyte of flickering noise could be reached — and then, moved down to a
+ * limit that really is unreachable, went on describing the behaviour of the
+ * old one. Both breakages were caught: letting the page spend the second
+ * read when it has already measured that no bitrate it may use would fit
+ * (both floor checks fired), and a bitrate ladder reaching far below the
+ * floor so that it is no longer flat (the flatness check fired, and so did
+ * two older ones). The lesson was in how the checks were chosen rather than
+ * in the breakages: a check on a failure path has to be aimed at a figure
+ * that was measured, not one that looks safe. Both figures here were
+ * measured over five freshly recorded fixtures before they were written
+ * down, and the spread is recorded beside each of them.
  *
  * And one thing nothing here covers on purpose: the container overhead
  * allowance, twelve bytes a block, can be set to anything from zero to about
