@@ -1,0 +1,1054 @@
+<!DOCTYPE html>
+<!-- Image → Poster, from SmallPages <https://github.com/9-7-8/SmallPages>
+     Copyright (C) 2026 Ixora. SPDX-License-Identifier: GPL-3.0-or-later
+     Free software with no warranty, under the GNU General Public License,
+     version 3 or later: see LICENSE in the repository, or
+     <https://www.gnu.org/licenses/>. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Image &rarr; Poster</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  /* Layout and sizing only. Colour, type and component styling live in theme.css. */
+
+  body { margin: 0; padding: 3rem 1.5rem 5rem; }
+  main { max-width: 1120px; margin: 0 auto; }
+  p.lede { margin: 0 0 2.2rem; max-width: 62ch; }
+  .card { margin-bottom: 1.5rem; }
+  .card.off { opacity: 0.45; pointer-events: none; }
+
+  .dropzone { padding: 2.2rem 1.5rem; text-align: center; cursor: pointer; }
+  .dropzone input { display: none; }
+  .dropzone .hint { font-size: 0.85rem; margin-top: 0.4rem; }
+  .dropzone.slim { padding: 1.1rem 1.5rem; }
+
+  h2 { margin: 0 0 0.9rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--line-soft); }
+
+  .bench { display: flex; gap: 1.5rem; align-items: flex-start; }
+  .bench .controls { flex: 1 1 24rem; min-width: 0; }
+  .bench .viewer { flex: 0 1 25rem; min-width: 0; position: sticky; top: 1.5rem; }
+
+  .rank { display: flex; flex-wrap: wrap; gap: 1.1rem; align-items: flex-start; }
+  .rank + .rank { margin-top: 1.1rem; }
+  .field { display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; }
+  .field label { font-size: 0.8rem; }
+  .field .unit { font-size: 0.72rem; margin-top: 0.1rem; }
+  .field select, .field input[type="number"] { width: 100%; min-width: 7rem; }
+  .field.grow { flex: 1 1 12rem; }
+  .field input[type="range"] { width: 11rem; max-width: 100%; }
+  .field[hidden] { display: none; }
+
+  .checks { display: flex; flex-wrap: wrap; gap: 0.5rem 1.2rem; margin-top: 1rem; }
+  .checks label { display: flex; align-items: center; gap: 0.45rem; font-size: 0.8rem; }
+  .checks label[hidden] { display: none; }
+  .checks input { flex: none; }
+
+  .acts { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 1.2rem; }
+
+  /* ----------------------------------------------------------- the sheet -- */
+
+  .stage { padding: 0.9rem; background: var(--sunken); text-align: center; }
+  .stage canvas { max-width: 100%; height: auto; display: inline-block; }
+  .stage .nothing { font-size: 0.8rem; color: var(--text-faint); padding: 2.5rem 0; }
+
+  /* ---------------------------------------------------------- the tally -- */
+
+  .tally { display: flex; flex-wrap: wrap; gap: 1.2rem 2rem; margin-top: 1.2rem; }
+  .tally .cell { min-width: 0; }
+  .tally .cap { font-size: 0.7rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-faint); }
+  .tally .n {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 1.2rem;
+    font-weight: 300;
+    color: var(--text);
+    margin-top: 0.25rem;
+  }
+  .tally .cell.win .n { color: var(--neon); text-shadow: var(--text-glow); }
+  .tally .cell.poor .n { color: var(--text-dim); }
+  .tally .sub { font-size: 0.72rem; color: var(--text-faint); margin-top: 0.15rem; }
+
+  .status { font-size: 0.85rem; margin-top: 0.9rem; min-height: 1.2em; }
+  .bar { height: 3px; background: var(--line-soft); margin-top: 0.8rem; display: none; overflow: hidden; }
+  .bar.on { display: block; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--neon); box-shadow: var(--glow-soft); transition: width 0.15s ease; }
+
+  .note { font-size: 0.78rem; margin-top: 1.2rem; max-width: 70ch; }
+  .note strong { color: var(--text-dim); font-weight: 400; }
+
+  @media (max-width: 860px) {
+    .bench { flex-direction: column; }
+    .bench .viewer, .bench .controls { position: static; flex: 1 1 100%; width: 100%; }
+  }
+  @media (max-width: 620px) {
+    body { padding: 2rem 1rem 4rem; }
+    .acts button { flex: 1; }
+    .tally { gap: 1rem 1.6rem; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <a class="home" href="index.html">&larr; index</a>
+  <h1>Image &rarr; Poster</h1>
+  <p class="lede">One picture across a pile of ordinary paper, so a printer that stops at A4 can
+  still put something on a wall. Say how many sheets wide you want it, and the rest follows: how
+  many sheets down, how big the finished thing will be, and &mdash; the part nobody tells you
+  until it is on the wall &mdash; how sharp it will look at that size. Out comes a PDF, one
+  sheet a page, in the order you will lay them out.</p>
+
+  <div class="card">
+    <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Choose a picture">
+      <div id="dropLabel">Drop a picture here, or click to choose one</div>
+      <div class="hint"><code>.jpg</code> <code>.png</code> <code>.webp</code> <code>.gif</code>
+      <code>.avif</code> &mdash; whatever your browser can open. You can paste one too.</div>
+      <input type="file" id="fileInput" accept="image/*">
+    </div>
+    <div class="status" id="status">Nothing open yet.</div>
+    <div class="bar" id="bar"><i id="barFill"></i></div>
+  </div>
+
+  <div class="bench" id="bench" hidden>
+    <div class="controls">
+      <div class="card">
+        <h2>How big</h2>
+        <div class="rank">
+          <div class="field">
+            <label for="across">Sheets across</label>
+            <input type="number" id="across" min="1" max="20" step="1" value="3">
+            <span class="unit" id="acrossNote">the one number you choose</span>
+          </div>
+          <div class="field grow">
+            <label for="paperSel">Paper</label>
+            <select id="paperSel"></select>
+            <span class="unit" id="paperNote"></span>
+          </div>
+          <div class="field">
+            <label for="turnSel">Turned</label>
+            <select id="turnSel">
+              <option value="portrait" selected>Portrait</option>
+              <option value="landscape">Landscape</option>
+            </select>
+            <span class="unit" id="turnNote">each sheet, not the poster</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Edges</h2>
+        <div class="rank">
+          <div class="field">
+            <label for="marginIn">Margin</label>
+            <input type="number" id="marginIn" min="0" max="40" step="0.5" value="5">
+            <span class="unit">mm your printer cannot reach</span>
+          </div>
+          <div class="field">
+            <label for="overlapIn">Overlap</label>
+            <input type="number" id="overlapIn" min="0" max="40" step="0.5" value="0">
+            <span class="unit">mm each sheet shares with the next</span>
+          </div>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" id="marksChk" checked> Cut marks</label>
+          <label><input type="checkbox" id="numbersChk" checked> Number the sheets</label>
+          <label><input type="checkbox" id="gridChk" checked> Show the cuts on the preview</label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>The picture inside</h2>
+        <div class="rank">
+          <div class="field">
+            <label for="formatSel">Each sheet as</label>
+            <select id="formatSel"></select>
+            <span class="unit" id="formatNote"></span>
+          </div>
+          <div class="field" id="qualityField">
+            <label for="qualityIn">Quality <span id="qualityOut"></span></label>
+            <input type="range" id="qualityIn" min="40" max="100" step="1" value="88">
+            <span class="unit">lower is a smaller PDF</span>
+          </div>
+          <div class="field">
+            <label for="dpiSel">At most</label>
+            <select id="dpiSel">
+              <option value="150">150 dpi</option>
+              <option value="300" selected>300 dpi</option>
+              <option value="600">600 dpi</option>
+            </select>
+            <span class="unit">never more than the picture has</span>
+          </div>
+        </div>
+        <div class="acts">
+          <button type="button" id="saveBtn">Save the PDF</button>
+          <button type="button" class="ghost" id="sheetsBtn">Save the sheets as pictures</button>
+        </div>
+        <div class="status" id="outStatus"></div>
+      </div>
+    </div>
+
+    <div class="viewer">
+      <div class="card">
+        <h2>What you will be taping</h2>
+        <div class="stage" id="stage"><div class="nothing">nothing open yet</div></div>
+        <div class="tally" id="tally"></div>
+      </div>
+    </div>
+  </div>
+
+  <p class="note"><strong>You choose one number and the rest follows.</strong> Sheets across is
+  the only thing you set, because it is the only thing you can set: a picture has the shape it
+  has, so once you have said how wide the poster is, how tall it is was decided by whoever took
+  the photograph. The page works out how many sheets down that comes to, how much blank paper is
+  left on the bottom row, and how big the finished thing will be in both the units people
+  actually use.</p>
+
+  <p class="note"><strong>How sharp it will be is the figure worth reading.</strong> Blowing a
+  picture up does not add anything to it, so the dots it already has get spread thinner the
+  bigger you go. A 1500-pixel-wide photograph across three sheets of A4 is about 64 dots an inch
+  &mdash; perfectly good on a wall you walk past, visibly soft with your nose against it. The
+  tally says what yours comes to and what that means, which is the one thing a poster printer
+  cannot tell you after the ink is dry.</p>
+
+  <p class="note"><strong>The margin is not decoration.</strong> Nearly every printer refuses to
+  print within a few millimetres of the paper's edge, and if you hand it a full-bleed page it
+  will either shrink everything to fit &mdash; which throws your careful alignment out &mdash;
+  or clip it. So the default leaves 5&nbsp;mm, the cut marks show you where to trim it back off,
+  and the sheets butt together cleanly afterwards. Set it to zero only if you know your printer
+  goes to the edge.</p>
+
+  <p class="note"><strong>Overlap is the other way to join them.</strong> Trimming to a line and
+  butting the edges is neat and unforgiving; overlapping is forgiving and leaves a visible seam.
+  With an overlap set, every sheet carries a strip of its neighbour, and the dashed line shows
+  where the next sheet's edge goes &mdash; lay it on top, line it up, tape it down. The poster
+  comes out the same finished size either way, because the overlap is taken off the room each
+  sheet contributes rather than added to the total.</p>
+
+  <p class="note"><strong>Print it at 100%.</strong> Every one of these sums is undone by a
+  print dialogue set to <em>Fit to page</em>, which is what most of them default to: it rescales
+  each sheet by a percent or two, and the seams stop meeting. Find the scale setting and set it
+  to 100%, Actual size, or None, depending on whose dialogue it is. The PDF is already exactly
+  the paper size you chose, so nothing needs fitting.</p>
+</main>
+
+<script src="vendor/pdf-lib/pdf-lib.min.js"></script>
+<script>
+"use strict";
+
+const el = (id) => document.getElementById(id);
+
+const dropzone  = el("dropzone");
+const dropLabel = el("dropLabel");
+const fileInput = el("fileInput");
+const statusEl  = el("status");
+const bar       = el("bar");
+const barFill   = el("barFill");
+const bench     = el("bench");
+const stage     = el("stage");
+const tallyEl   = el("tally");
+const outStat   = el("outStatus");
+
+const MM = 72 / 25.4;             // points in a millimetre
+const INCH = 25.4;                // millimetres in an inch
+
+/* Short sides first, so turning a sheet is one swap rather than two lists.
+   The imperial ones are in millimetres too, because every sum below is, and
+   a page that carries two unit systems internally gets one of them wrong. */
+const PAPERS = [
+  { id: "a4",      name: "A4",      w: 210,   h: 297,   note: "210 × 297 mm" },
+  { id: "letter",  name: "Letter",  w: 215.9, h: 279.4, note: "8½ × 11 in, US" },
+  { id: "a3",      name: "A3",      w: 297,   h: 420,   note: "297 × 420 mm" },
+  { id: "legal",   name: "Legal",   w: 215.9, h: 355.6, note: "8½ × 14 in, US" },
+  { id: "tabloid", name: "Tabloid", w: 279.4, h: 431.8, note: "11 × 17 in, US" },
+  { id: "a5",      name: "A5",      w: 148,   h: 210,   note: "148 × 210 mm" },
+];
+
+/* Past this the page is making a wall covering rather than a poster, and the
+   browser is being asked to render a thousand canvases. The cap is here to
+   turn a typo — 30 sheets across of A5 — into a sentence rather than a
+   locked-up tab. */
+const MOST_SHEETS = 400;
+
+/* What a browser will actually paint. Past these a canvas gives up a context
+   as normal and then quietly paints nothing. Each tile is well inside this,
+   but a 600 dpi tile of a Tabloid sheet is 10,000 pixels down and it is
+   worth not finding that out as a blank page in the PDF. */
+const MAX_SIDE = 16383;
+
+let source = null;                // { bitmap, name, size, type, w, h }
+let loads = 0;                    // so a runner can wait for *this* picture
+let busy = false;
+
+/* ----------------------------------------------------------------- bytes -- */
+
+function humanBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1048576) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1048576).toFixed(bytes < 10485760 ? 2 : 1)} MB`;
+}
+
+function setStatus(message, isError = false) {
+  statusEl.textContent = message;
+  statusEl.classList.toggle("error", isError);
+}
+
+function progress(fraction, note) {
+  if (fraction == null) { bar.classList.remove("on"); barFill.style.width = "0"; return; }
+  bar.classList.add("on");
+  barFill.style.width = `${Math.max(0, Math.min(1, fraction)) * 100}%`;
+  if (note) setStatus(note);
+}
+
+const breathe = () => new Promise((r) => setTimeout(r, 0));
+
+function stemOf(name) {
+  const base = (name || "poster").replace(/\.[^.]+$/, "").replace(/[^\w.-]+/g, "-");
+  return (base || "poster").slice(0, 60);
+}
+
+/* A length in millimetres, said the way somebody would say it out loud. */
+function saySize(mmAcross, mmDown) {
+  const inAcross = mmAcross / INCH;
+  const inDown = mmDown / INCH;
+  const metric = mmAcross >= 1000 || mmDown >= 1000
+    ? `${(mmAcross / 1000).toFixed(2)} × ${(mmDown / 1000).toFixed(2)} m`
+    : `${Math.round(mmAcross)} × ${Math.round(mmDown)} mm`;
+  const feet = inAcross >= 12 || inDown >= 12
+    ? `${(inAcross / 12).toFixed(1)} × ${(inDown / 12).toFixed(1)} ft`
+    : `${Math.round(inAcross)} × ${Math.round(inDown)} in`;
+  return { metric, imperial: feet, both: `${metric}  ·  ${feet}` };
+}
+
+/* ---------------------------------------------------------------- formats -- */
+
+// Asked rather than assumed: which of these a browser will write is a
+// question only the browser can answer.
+function canWrite(type) {
+  const probe = document.createElement("canvas");
+  probe.width = probe.height = 1;
+  try {
+    return probe.toDataURL(type).startsWith(`data:${type}`);
+  } catch {
+    return false;
+  }
+}
+
+const FORMATS = [
+  { type: "image/jpeg", ext: "jpg", name: "JPEG", lossy: true,
+    note: "much the smaller PDF, and right for a photograph" },
+  { type: "image/png",  ext: "png", name: "PNG",  lossy: false,
+    note: "lossless, and far bigger — for flat colour and sharp lines" },
+].filter((f) => canWrite(f.type));
+
+for (const paper of PAPERS) {
+  const option = document.createElement("option");
+  option.value = paper.id;
+  option.textContent = `${paper.name} — ${paper.note}`;
+  el("paperSel").appendChild(option);
+}
+for (const format of FORMATS) {
+  const option = document.createElement("option");
+  option.value = format.type;
+  option.textContent = format.name;
+  el("formatSel").appendChild(option);
+}
+if (FORMATS.length) el("formatSel").value = FORMATS[0].type;
+
+const formatOf = () => FORMATS.find((f) => f.type === el("formatSel").value) || FORMATS[0];
+
+/* ------------------------------------------------------------- the plan -- */
+
+/* Everything the page knows, worked out once and handed to whoever asks: the
+   preview draws what this says, the PDF writes what this says, and the
+   command line prints what this says. There is no second copy of the
+   arithmetic anywhere, which is the only way the three can be made to agree.
+
+   Trouble comes back as a sentence in `error` rather than as a throw,
+   because this runs on every keystroke and a half-typed margin is not an
+   exceptional circumstance. */
+/* The whole sum, for one sheet shape. Pulled out of `plan` so that the same
+   arithmetic can be asked about the orientation you did *not* pick, which is
+   how the page knows to mention that turning the paper would waste half a
+   sheet less. */
+function reckon(sheetW, sheetH, across, margin, overlap, ratio) {
+  const pw = sheetW - margin * 2;        // the room on a sheet, in millimetres
+  const ph = sheetH - margin * 2;
+  if (pw <= 0 || ph <= 0 || overlap >= Math.min(pw, ph)) return null;
+  /* Each sheet after the first contributes its width less the strip it
+     shares with the one before, which is why an overlap makes the poster
+     smaller rather than the sheets more numerous. */
+  const posterW = across * pw - (across - 1) * overlap;
+  const posterH = posterW * ratio;
+  const down = Math.max(1, Math.ceil((posterH - overlap) / (ph - overlap)));
+  const coveredH = down * ph - (down - 1) * overlap;
+  const sheets = across * down;
+  /* How much of the paper you feed in comes back with picture on it. This
+     is the figure to compare two orientations by, and the blank strip along
+     the bottom is not: turning the paper changes the size of the poster as
+     well as the waste, so the millimetres are not the same millimetres. A
+     share of the paper is. */
+  const used = (posterW * posterH) / (sheets * pw * ph);
+  return { pw, ph, posterW, posterH, down, coveredH, sheets, used,
+           spare: Math.max(0, coveredH - posterH) };
+}
+
+function plan() {
+  const paper = PAPERS.find((p) => p.id === el("paperSel").value) || PAPERS[0];
+  const turned = el("turnSel").value === "landscape";
+  const sheet = { name: paper.name,
+                  w: turned ? paper.h : paper.w,
+                  h: turned ? paper.w : paper.h };
+
+  const across = Math.max(1, Math.min(20, Math.round(Number(el("across").value) || 1)));
+  const margin = Math.max(0, Math.min(40, Number(el("marginIn").value) || 0));
+  const overlap = Math.max(0, Math.min(40, Number(el("overlapIn").value) || 0));
+
+  const pw = sheet.w - margin * 2;
+  const ph = sheet.h - margin * 2;
+  const base = { paper, sheet, turned, across, margin, overlap, pw, ph };
+
+  if (pw <= 0 || ph <= 0) {
+    return { ...base, error: `a ${margin} mm margin leaves no room on a ${sheet.name} sheet` };
+  }
+  if (overlap >= Math.min(pw, ph)) {
+    return { ...base, error: `an overlap of ${overlap} mm is wider than the `
+      + `${Math.round(Math.min(pw, ph))} mm of room on the sheet` };
+  }
+  if (!source) return { ...base, error: "no picture open" };
+
+  const ratio = source.h / source.w;
+  const got = reckon(sheet.w, sheet.h, across, margin, overlap, ratio);
+  const { posterW, posterH, down, coveredH, spare, sheets, used } = got;
+
+  /* The same sum with the paper turned. Worth saying when it comes out
+     better, because the shape of the sheet and the shape of the picture
+     have nothing to do with each other and the bottom row is where that
+     shows up: three portrait A4 across a wide photograph leaves most of a
+     second row blank, and nothing on screen would otherwise say so. */
+  const other = reckon(sheet.h, sheet.w, across, margin, overlap, ratio);
+  const otherWay = other && other.used > used + 0.08
+    ? { turned: !turned, sheets: other.sheets, down: other.down,
+        spare: Math.round(other.spare), used: Math.round(other.used * 100) }
+    : null;
+
+  if (sheets > MOST_SHEETS) {
+    return { ...base, posterW, posterH, down, sheets,
+      error: `that is ${sheets} sheets of paper. The page stops at ${MOST_SHEETS}` };
+  }
+
+  /* The figure the whole thing turns on: how many of the picture's own dots
+     land on an inch of the finished poster. Nothing here adds any.
+
+     Measured across, but it would come to the same number measured down:
+     the poster keeps the picture's shape, so the scale is the same in both
+     directions and `source.h / posterH` is the same division written with
+     different numbers. Worth knowing, because it means no test can tell the
+     two apart — the only way to get this wrong is to get the inch wrong. */
+  const dpi = source.w / (posterW / INCH);
+  const verdict = dpi >= 150 ? "sharp with your nose against it"
+    : dpi >= 100 ? "sharp at arm's length"
+    : dpi >= 60 ? "good from a step back"
+    : dpi >= 35 ? "soft close up, fine across a room"
+    : "blocky — fewer sheets across, or a bigger picture";
+
+  return {
+    ...base,
+    posterW, posterH, down, sheets, spare, coveredH, otherWay,
+    used: Math.round(used * 100),
+    dpi: Math.round(dpi), verdict, fine: dpi >= 60,
+    size: saySize(posterW, posterH),
+    sheetSize: saySize(sheet.w, sheet.h),
+    error: null,
+  };
+}
+
+/* Where one sheet sits on the poster, in millimetres from its top left. */
+function tileAt(p, col, row) {
+  return { x: col * (p.pw - p.overlap), y: row * (p.ph - p.overlap), w: p.pw, h: p.ph };
+}
+
+/* --------------------------------------------------------- drawing a tile -- */
+
+/* One sheet's worth of picture, at no more resolution than either the
+   picture has or the dpi ceiling allows. Drawing the source rectangle at its
+   own pixel size is a straight copy; asking for more would be inventing
+   pixels, and asking for less would be throwing them away for nothing. */
+function tileCanvas(p, col, row) {
+  const at = tileAt(p, col, row);
+  const perMm = source.w / p.posterW;             // source pixels to a millimetre
+  const sx = at.x * perMm;
+  const sy = at.y * perMm;
+  const sw = at.w * perMm;
+  const sh = at.h * perMm;
+
+  const ceiling = Math.round((p.pw / INCH) * Number(el("dpiSel").value));
+  const wide = Math.max(1, Math.min(Math.round(sw), ceiling, MAX_SIDE));
+  const tall = Math.max(1, Math.min(Math.round(wide * (p.ph / p.pw)), MAX_SIDE));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = wide;
+  canvas.height = tall;
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingQuality = "high";
+  /* White, not transparent: the bottom row and the right-hand column run off
+     the edge of the picture, and a JPEG has no alpha to say so with. */
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, wide, tall);
+
+  // The part of the source this sheet actually covers, clipped to the picture.
+  const x1 = Math.max(0, sx);
+  const y1 = Math.max(0, sy);
+  const x2 = Math.min(source.w, sx + sw);
+  const y2 = Math.min(source.h, sy + sh);
+  if (x2 > x1 && y2 > y1) {
+    ctx.drawImage(source.bitmap,
+      x1, y1, x2 - x1, y2 - y1,
+      ((x1 - sx) / sw) * wide, ((y1 - sy) / sh) * tall,
+      ((x2 - x1) / sw) * wide, ((y2 - y1) / sh) * tall);
+  }
+  return canvas;
+}
+
+function tileBlob(p, col, row) {
+  const format = formatOf();
+  const canvas = tileCanvas(p, col, row);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error("the encoder gave nothing back"))),
+      format.type,
+      format.lossy ? Number(el("qualityIn").value) / 100 : undefined,
+    );
+  });
+}
+
+/* --------------------------------------------------------------- the PDF -- */
+
+async function buildPdf(onStep) {
+  const p = plan();
+  if (p.error) throw new Error(p.error);
+  const { PDFDocument, rgb, StandardFonts } = PDFLib;
+  const format = formatOf();
+
+  const out = await PDFDocument.create();
+  const font = el("numbersChk").checked
+    ? await out.embedFont(StandardFonts.Helvetica)
+    : null;
+
+  const W = p.sheet.w * MM;
+  const H = p.sheet.h * MM;
+  const m = p.margin * MM;
+  const roomW = p.pw * MM;
+  const roomH = p.ph * MM;
+  /* A cut mark long enough to see and short enough to stay off the picture:
+     whatever the margin allows, up to 4 mm. With no margin there is nowhere
+     to put one, which the tally says rather than the page pretending. */
+  const tick = Math.min(p.margin, 4) * MM;
+
+  let done = 0;
+  for (let row = 0; row < p.down; row++) {
+    for (let col = 0; col < p.across; col++) {
+      const page = out.addPage([W, H]);
+      const bytes = new Uint8Array(await (await tileBlob(p, col, row)).arrayBuffer());
+      const picture = format.lossy ? await out.embedJpg(bytes) : await out.embedPng(bytes);
+      /* Measured from the top of the sheet down, which is how the margin
+         is described and how the preview is drawn. With a margin that is
+         the same on all four sides this comes to `m` exactly — the two
+         expressions are the same number, and a suite cannot tell them
+         apart. It is written the long way because it is the one that stays
+         right if the margin ever stops being symmetric. */
+      const bottom = H - m - roomH;
+      page.drawImage(picture, { x: m, y: bottom, width: roomW, height: roomH });
+
+      if (tick > 0 && el("marksChk").checked) {
+        const line = (x1, y1, x2, y2) => page.drawLine({
+          start: { x: x1, y: y1 }, end: { x: x2, y: y2 },
+          thickness: 0.4, color: rgb(0.45, 0.45, 0.45),
+        });
+        for (const x of [m, m + roomW]) {
+          line(x, bottom, x, bottom - tick);
+          line(x, bottom + roomH, x, bottom + roomH + tick);
+        }
+        for (const y of [bottom, bottom + roomH]) {
+          line(m, y, m - tick, y);
+          line(m + roomW, y, m + roomW + tick, y);
+        }
+      }
+
+      /* Where the next sheet's edge lands, for anybody overlapping rather
+         than trimming. Only drawn on the edges that have a neighbour. */
+      if (p.overlap > 0 && el("marksChk").checked) {
+        const dash = (x1, y1, x2, y2) => page.drawLine({
+          start: { x: x1, y: y1 }, end: { x: x2, y: y2 },
+          thickness: 0.4, color: rgb(0.55, 0.55, 0.55), dashArray: [3, 3],
+        });
+        if (col < p.across - 1) {
+          const x = m + roomW - p.overlap * MM;
+          dash(x, bottom, x, bottom + roomH);
+        }
+        if (row < p.down - 1) {
+          const y = bottom + p.overlap * MM;
+          dash(m, y, m + roomW, y);
+        }
+      }
+
+      if (font) {
+        const label = `R${row + 1} C${col + 1}  ·  ${done + 1} of ${p.sheets}`;
+        const size = 7;
+        const width = font.widthOfTextAtSize(label, size);
+        if (p.margin >= 4) {
+          // In the margin, under the picture, where a trim takes it away.
+          page.drawText(label, { x: m, y: Math.max(1.5, (m - size) / 2 + 1),
+                                 size, font, color: rgb(0.45, 0.45, 0.45) });
+        } else {
+          /* No margin to put it in, so it goes on the picture on a white
+             chip — visible, and the one thing you would cut off anyway. */
+          page.drawRectangle({ x: m, y: bottom, width: width + 6, height: size + 4,
+                               color: rgb(1, 1, 1), opacity: 0.85 });
+          page.drawText(label, { x: m + 3, y: bottom + 3, size, font,
+                                 color: rgb(0.3, 0.3, 0.3) });
+        }
+      }
+
+      done++;
+      if (onStep) onStep(done / p.sheets, done, p.sheets);
+      await breathe();
+    }
+  }
+
+  return { bytes: await out.save(), plan: p };
+}
+
+/* ------------------------------------------------------------ the preview -- */
+
+/* The poster as it will be, with the cuts drawn on it. Everything here is
+   read off `plan()` rather than worked out again, so a preview that looks
+   right is evidence the PDF will be. */
+function draw() {
+  const p = plan();
+  stage.textContent = "";
+
+  if (!source || p.error) {
+    const nothing = document.createElement("div");
+    nothing.className = "nothing";
+    nothing.textContent = p.error && source ? p.error : "nothing open yet";
+    stage.appendChild(nothing);
+    showTally(p);
+    return p;
+  }
+
+  /* Drawn at twice the size it is shown at, and handed back down by CSS: the
+     card is narrower than 520 on most screens, and a canvas scaled down by
+     the browser takes the dashed cut lines and the sheet numbers with it. */
+  const wide = 1040;
+  const perMm = wide / p.posterW;
+  const canvas = document.createElement("canvas");
+  canvas.width = wide;
+  canvas.height = Math.max(1, Math.round(p.coveredH * perMm));
+  canvas.style.width = "100%";
+  const ctx = canvas.getContext("2d");
+
+  /* The paper first, then the picture on it — so the blank strip along the
+     bottom row shows up as what it is: paper you will be trimming off. */
+  ctx.fillStyle = "#1a1a1a";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, wide, Math.round(p.posterH * perMm));
+  ctx.drawImage(source.bitmap, 0, 0, wide, Math.round(p.posterH * perMm));
+
+  if (el("gridChk").checked) {
+    ctx.save();
+    ctx.lineWidth = 2;
+    for (let col = 1; col < p.across; col++) {
+      const at = tileAt(p, col, 0);
+      band(ctx, at.x * perMm, 0, (p.overlap || 0) * perMm, canvas.height, true);
+    }
+    for (let row = 1; row < p.down; row++) {
+      const at = tileAt(p, 0, row);
+      band(ctx, 0, at.y * perMm, canvas.width, (p.overlap || 0) * perMm, false);
+    }
+    ctx.restore();
+
+    ctx.save();
+    /* Sized against the sheet rather than fixed, so twenty sheets across
+       does not come out as twenty overlapping numbers. */
+    const type = Math.max(11, Math.min(34, Math.round(p.pw * perMm * 0.22)));
+    ctx.font = `600 ${type}px ui-monospace, Menlo, Consolas, monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let row = 0; row < p.down; row++) {
+      for (let col = 0; col < p.across; col++) {
+        const at = tileAt(p, col, row);
+        const cx = (at.x + at.w / 2) * perMm;
+        const cy = (at.y + at.h / 2) * perMm;
+        const label = String(row * p.across + col + 1);
+        ctx.lineWidth = Math.max(3, type * 0.3);
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.6)";
+        ctx.strokeText(label, cx, cy);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+        ctx.fillText(label, cx, cy);
+      }
+    }
+    ctx.restore();
+  }
+
+  stage.appendChild(canvas);
+  showTally(p);
+  return p;
+}
+
+/* A cut, or the strip two sheets share. Zero wide is a line, which is what a
+   butt join is. */
+function band(ctx, x, y, w, h, vertical) {
+  if (w > 0.5 && h > 0.5 && (vertical ? w : h) > 0.5) {
+    ctx.fillStyle = "rgba(255, 60, 90, 0.22)";
+    ctx.fillRect(x, y, w, h);
+  }
+  ctx.setLineDash([10, 8]);
+  ctx.strokeStyle = "rgba(255, 70, 100, 0.95)";
+  ctx.beginPath();
+  if (vertical) {
+    ctx.moveTo(Math.round(x) + 0.5, y);
+    ctx.lineTo(Math.round(x) + 0.5, y + h);
+    if (w > 0.5) { ctx.moveTo(Math.round(x + w) + 0.5, y); ctx.lineTo(Math.round(x + w) + 0.5, y + h); }
+  } else {
+    ctx.moveTo(x, Math.round(y) + 0.5);
+    ctx.lineTo(x + w, Math.round(y) + 0.5);
+    if (h > 0.5) { ctx.moveTo(x, Math.round(y + h) + 0.5); ctx.lineTo(x + w, Math.round(y + h) + 0.5); }
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+/* The tally as data before any of it is a cell on screen, because the same
+   figures are printed by the command line. */
+function tallyOf(p) {
+  if (!p || p.error) return null;
+  return {
+    size: { cap: "Finished", n: p.size.metric, sub: p.size.imperial },
+    sheets: { cap: "Sheets", n: `${p.across} × ${p.down}`,
+              sub: `${p.sheets} of ${p.sheet.name}${p.turned ? " turned" : ""}` },
+    sharp: { cap: "Sharpness", n: `${p.dpi} dpi`, sub: p.verdict, fine: p.fine },
+    used: { cap: "Paper used", n: `${p.used}%`,
+            sub: p.spare < 1 ? "it comes out even"
+              : `${Math.round(p.spare)} mm blank along the bottom row`,
+            fine: p.used >= 0.85 * 100 },
+  };
+}
+
+function showTally(p) {
+  tallyEl.textContent = "";
+  const tally = tallyOf(p);
+  if (!tally) return;
+  for (const key of ["size", "sheets", "sharp", "used"]) {
+    const part = tally[key];
+    const cell = document.createElement("div");
+    cell.className = "cell"
+      + (part.fine === undefined ? "" : part.fine ? " win" : " poor");
+    const cap = document.createElement("div"); cap.className = "cap"; cap.textContent = part.cap;
+    const n = document.createElement("div"); n.className = "n"; n.textContent = part.n;
+    const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = part.sub;
+    cell.append(cap, n, sub);
+    tallyEl.appendChild(cell);
+  }
+}
+
+/* ------------------------------------------------------------------ input -- */
+
+dropzone.addEventListener("click", () => fileInput.click());
+dropzone.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); }
+});
+fileInput.addEventListener("change", () => {
+  if (fileInput.files.length) open(fileInput.files[0]);
+});
+
+for (const type of ["dragover", "dragenter"]) {
+  document.addEventListener(type, (e) => { e.preventDefault(); dropzone.classList.add("drag"); });
+}
+document.addEventListener("dragleave", (e) => {
+  if (e.relatedTarget === null) dropzone.classList.remove("drag");
+});
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dropzone.classList.remove("drag");
+  const file = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (file) open(file);
+});
+document.addEventListener("paste", (e) => {
+  const file = [...(e.clipboardData ? e.clipboardData.files : [])][0];
+  if (file && file.type.startsWith("image/")) open(file);
+});
+
+async function open(file) {
+  if (!file.type.startsWith("image/")) {
+    setStatus("That is not a picture this page can open.", true);
+    return;
+  }
+  setStatus(`Reading ${file.name}…`);
+  try {
+    /* createImageBitmap applies the EXIF rotation, which an <img> drawn to a
+       canvas does not reliably do — and a poster printed sideways is a lot
+       of paper to waste. */
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    if (source) source.bitmap.close();
+    source = { bitmap, name: file.name, size: file.size, type: file.type,
+               w: bitmap.width, h: bitmap.height };
+
+    bench.hidden = false;
+    dropzone.classList.add("slim");
+    dropLabel.textContent = "Open another picture";
+    outStat.textContent = "";
+    sync();
+    setStatus(`${file.name} · ${bitmap.width}×${bitmap.height} · ${humanBytes(file.size)}`);
+    loads++;
+  } catch (err) {
+    console.error(err);
+    setStatus(`Couldn't open that: ${err.message}`, true);
+  }
+}
+
+/* --------------------------------------------------------------- controls -- */
+
+function sync() {
+  el("qualityOut").textContent = el("qualityIn").value;
+  el("qualityField").hidden = !formatOf().lossy;
+  el("formatNote").textContent = formatOf().note;
+  const p = draw();
+  /* The size of the sheet is already on the option that was picked; what is
+     worth the room under it is how much of that sheet you actually get. */
+  el("paperNote").textContent = p.pw > 0 && p.ph > 0
+    ? `${Math.round(p.pw)} × ${Math.round(p.ph)} mm of it is printable`
+    : (p.paper ? p.paper.note : "");
+  el("acrossNote").textContent = p.error ? "the one number you choose"
+    : `${p.down} down follows from it`;
+  el("turnNote").textContent = p.otherWay
+    ? `the other way suits this picture: ${p.otherWay.used}% of the paper used `
+      + `rather than ${p.used}%, on ${p.otherWay.sheets} sheets`
+    : "each sheet, not the poster";
+  el("turnNote").classList.toggle("hint", !!p.otherWay);
+  return p;
+}
+
+for (const id of ["across", "paperSel", "turnSel", "marginIn", "overlapIn",
+                  "marksChk", "numbersChk", "gridChk", "formatSel", "qualityIn", "dpiSel"]) {
+  el(id).addEventListener("input", sync);
+}
+
+/* ---------------------------------------------------------------- saving -- */
+
+function saveOne(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  try { link.click(); } finally { link.remove(); }
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+const pdfName = () => `${stemOf(source && source.name)}-poster.pdf`;
+const sheetName = (p, col, row, ext) =>
+  `${stemOf(source && source.name)}-r${row + 1}c${col + 1}.${ext}`;
+
+el("saveBtn").addEventListener("click", async () => {
+  if (!source || busy) return;
+  const p = plan();
+  if (p.error) { outStat.textContent = p.error; outStat.classList.add("error"); return; }
+  busy = true;
+  outStat.classList.remove("error");
+  try {
+    const started = performance.now();
+    const built = await buildPdf((fraction, done, all) =>
+      progress(fraction, `Sheet ${done} of ${all}…`));
+    const blob = new Blob([built.bytes], { type: "application/pdf" });
+    saveOne(blob, pdfName());
+    outStat.textContent = `Saved ${pdfName()} — ${p.sheets} sheets, ${humanBytes(blob.size)}, `
+      + `${((performance.now() - started) / 1000).toFixed(1)}s. Print it at 100%.`;
+    setStatus(`${source.name} · ${source.w}×${source.h} · ${humanBytes(source.size)}`);
+  } catch (err) {
+    console.error(err);
+    outStat.textContent = `Couldn't build that: ${err.message}`;
+    outStat.classList.add("error");
+  } finally {
+    busy = false;
+    progress(null);
+  }
+});
+
+el("sheetsBtn").addEventListener("click", async () => {
+  if (!source || busy) return;
+  const p = plan();
+  if (p.error) { outStat.textContent = p.error; outStat.classList.add("error"); return; }
+  busy = true;
+  outStat.classList.remove("error");
+  try {
+    const format = formatOf();
+    let done = 0;
+    for (let row = 0; row < p.down; row++) {
+      for (let col = 0; col < p.across; col++) {
+        const blob = await tileBlob(p, col, row);
+        saveOne(blob, sheetName(p, col, row, format.ext));
+        done++;
+        progress(done / p.sheets, `Sheet ${done} of ${p.sheets}…`);
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+    outStat.textContent = `Saved ${p.sheets} ${format.name} sheets, named by row and column.`;
+    setStatus(`${source.name} · ${source.w}×${source.h} · ${humanBytes(source.size)}`);
+  } catch (err) {
+    console.error(err);
+    outStat.textContent = `Couldn't save those: ${err.message}`;
+    outStat.classList.add("error");
+  } finally {
+    busy = false;
+    progress(null);
+  }
+});
+
+window.addEventListener("pagehide", () => {
+  if (source) source.bitmap.close();
+});
+
+sync();
+
+/* ------------------------------------------------------- the command line -- */
+
+/* A `<select>` set to a value it has no option for keeps the old value and
+   says nothing, which is a command that quietly did something else. So the
+   page refuses it, with the list it really has in the sentence — copied from
+   `wantOption` in color-picker.html, where it was first needed. */
+function wantOption(select, value, what) {
+  const names = [...select.options].map((o) => o.value);
+  if (!names.includes(String(value))) {
+    throw new Error(`${what} here is one of ${names.join(", ")} — not ${value}`);
+  }
+  select.value = String(value);
+}
+
+function wantNumber(input, value, what) {
+  const n = Number(value);
+  const low = Number(input.min);
+  const high = Number(input.max);
+  if (!Number.isFinite(n) || n < low || n > high) {
+    throw new Error(`${what} runs from ${low} to ${high} here, so ${value} is off it`);
+  }
+  input.value = String(n);
+}
+
+/* `cli/tools/image-to-poster.mjs` drives this page in a headless browser
+   rather than working any of it out in Node, so the PDF written in a
+   terminal is the PDF the Save button would have handed you. Every job below
+   sets the page's own controls and calls the page's own functions. */
+window.CLI = {
+  page: "image-to-poster",
+
+  /* Whether a picture has been handed in and measured. The runner puts it
+     into `#fileInput`, which is the path a dropped file takes, and waits on
+     `loads` going up rather than on `ready`, which is still true of the
+     picture before. */
+  image() {
+    return {
+      ready: !!source,
+      loads,
+      name: source ? source.name : null,
+      width: source ? source.w : null,
+      height: source ? source.h : null,
+      bytes: source ? source.size : null,
+      failed: statusEl.classList.contains("error"),
+      note: statusEl.textContent.trim(),
+    };
+  },
+
+  jobs: {
+    /* The papers and the formats this page really has, so a terminal is
+       told the same list the boxes are rather than a copy kept in Node. */
+    papers() {
+      return {
+        papers: PAPERS.map((p) => ({ id: p.id, name: p.name, note: p.note,
+                                     mm: [p.w, p.h],
+                                     /* The box opens on the first option. */
+                                     default: p.id === PAPERS[0].id })),
+        formats: FORMATS.map((f) => ({ ext: f.ext, type: f.type, name: f.name,
+                                       lossy: f.lossy, note: f.note })),
+        across: { min: Number(el("across").min), max: Number(el("across").max),
+                  default: Number(el("across").defaultValue) },
+        margin: { min: Number(el("marginIn").min), max: Number(el("marginIn").max),
+                  default: Number(el("marginIn").defaultValue) },
+        overlap: { min: Number(el("overlapIn").min), max: Number(el("overlapIn").max),
+                   default: Number(el("overlapIn").defaultValue) },
+        dpi: [...el("dpiSel").options].map((o) => Number(o.value)),
+        mostSheets: MOST_SHEETS,
+      };
+    },
+
+    /* The plan, and the PDF if it is asked for. Without `bytes` nothing is
+       built at all, which makes a sweep over `--across` cost a page load
+       and some arithmetic rather than a hundred canvases. */
+    async poster(o) {
+      if (!source) throw new Error("no picture has been opened to make a poster of");
+
+      if (o.across != null) wantNumber(el("across"), o.across, "sheets across");
+      if (o.paper != null) wantOption(el("paperSel"), o.paper, "the paper");
+      if (o.turn != null) wantOption(el("turnSel"), o.turn, "the orientation");
+      if (o.margin != null) wantNumber(el("marginIn"), o.margin, "the margin");
+      if (o.overlap != null) wantNumber(el("overlapIn"), o.overlap, "the overlap");
+      if (o.dpi != null) wantOption(el("dpiSel"), o.dpi, "the dpi ceiling");
+      if (o.format != null) {
+        const want = FORMATS.find((f) => f.type === o.format || f.ext === o.format);
+        if (!want) {
+          throw new Error("this browser will write "
+            + FORMATS.map((f) => f.ext).join(", ") + " — not " + o.format);
+        }
+        el("formatSel").value = want.type;
+      }
+      if (o.quality != null) wantNumber(el("qualityIn"), o.quality, "the quality");
+      if (o.marks != null) el("marksChk").checked = !!o.marks;
+      if (o.numbers != null) el("numbersChk").checked = !!o.numbers;
+
+      const p = sync();
+      if (p.error) throw new Error(p.error);
+
+      const answer = {
+        picture: { name: source.name, width: source.w, height: source.h, bytes: source.size },
+        paper: { id: p.paper.id, name: p.sheet.name, turned: p.turned,
+                 mm: [p.sheet.w, p.sheet.h], room: [p.pw, p.ph] },
+        across: p.across, down: p.down, sheets: p.sheets,
+        margin: p.margin, overlap: p.overlap,
+        poster: { mm: [Number(p.posterW.toFixed(1)), Number(p.posterH.toFixed(1))],
+                  metric: p.size.metric, imperial: p.size.imperial },
+        dpi: p.dpi, verdict: p.verdict, fine: p.fine,
+        spare: Number(p.spare.toFixed(1)),
+        used: p.used,
+        otherWay: p.otherWay,
+        format: formatOf().ext,
+        quality: formatOf().lossy ? Number(el("qualityIn").value) : null,
+        dpiCeiling: Number(el("dpiSel").value),
+        marks: el("marksChk").checked && p.margin > 0,
+        numbers: el("numbersChk").checked,
+        name: pdfName(),
+        sheetNames: [],
+      };
+      for (let row = 0; row < p.down; row++) {
+        for (let col = 0; col < p.across; col++) {
+          answer.sheetNames.push(sheetName(p, col, row, formatOf().ext));
+        }
+      }
+
+      /* A blob cannot survive the trip out of the tab, so the file leaves as
+         the numbers in it and the tool module is what writes them. */
+      if (o.bytes) {
+        const built = await buildPdf(null);
+        answer.bytes = Array.from(built.bytes);
+        answer.pdfBytes = built.bytes.length;
+      }
+      return answer;
+    },
+  },
+};
+</script>
+</body>
+</html>

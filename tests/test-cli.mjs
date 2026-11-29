@@ -12,7 +12,7 @@
    and checks the two agree. A command line that quietly grew its own colour
    maths, or its own idea of how big 400 pixels is, would pass the first half
    and fail the second. */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -141,7 +141,8 @@ const json = async (...args) => {
   const got = await run();
   ok("with nothing asked for it lists what has a command line",
     got.code === 0 && ["color-picker", "discord-compressor", "frutiger-orb",
-      "image-compressor", "playlist-to-audio", "quote-maker", "ruler", "uncrop"]
+      "image-compressor", "image-to-poster", "playlist-to-audio", "quote-maker",
+      "ruler", "uncrop"]
       .every((tool) => got.out.includes(tool)),
     got.out.slice(0, 400));
   const help = await run("color-picker", "--help");
@@ -1904,6 +1905,115 @@ const ihdrOf = (file) => {
 
   ok("no page errors from discord-compressor.html", errs.length === 0, errs.join(" | "));
   await browser.close();
+}
+
+/* ----------------------------- the same answer as the tab, on the wall -- */
+
+/* image-to-poster.html driven by hand: the sheets-across box, the paper and
+   the margin, and the real Save button, against the same four settings as
+   flags. The arithmetic is the whole page here, so the thing worth proving
+   is that the terminal is doing none of it. */
+{
+  /* Painted here rather than borrowed from test-poster.mjs: the suites run
+     in name order, so `cli` runs first and would have found nothing. */
+  const picture = path.join(WORK, "cli-poster-src.png");
+  fs.writeFileSync(picture, pngOf(1500, 1000, (y) => {
+    const line = [];
+    for (let x = 0; x < 1500; x++) {
+      line.push(Math.round((x / 1499) * 255), Math.round((y / 999) * 255), 128);
+    }
+    return line;
+  }));
+  {
+    const d = await json("image-to-poster", picture, "--across", "3",
+                         "--paper", "a4", "--margin", "5");
+    ok("the plan comes back with the sums done",
+      d.across === 3 && d.down === 2 && d.sheets === 6
+        && Math.abs(d.poster.mm[0] - 600) < 0.01,
+      JSON.stringify([d.across, d.down, d.poster.mm]));
+    ok("and with no --out nothing is written and nothing is rendered",
+      d.wrote === null && d.pdfBytes === undefined, String(d.wrote));
+
+    const byFlag = path.join(WORK, "cli-poster.pdf");
+    fs.rmSync(byFlag, { force: true });
+    const wrote = await json("image-to-poster", picture, "--across", "3",
+                             "--paper", "a4", "--margin", "5", "--out", byFlag);
+    ok("--out writes a PDF exactly as big as the page counted",
+      fs.existsSync(byFlag) && fs.statSync(byFlag).size === wrote.pdfBytes,
+      `${fs.existsSync(byFlag) ? fs.statSync(byFlag).size : "missing"} vs ${wrote.pdfBytes}`);
+    ok("and it really is a PDF",
+      fs.readFileSync(byFlag).subarray(0, 5).toString("latin1") === "%PDF-",
+      fs.readFileSync(byFlag).subarray(0, 8).toString("latin1"));
+
+    /* A name that promises something the page does not write is refused
+       before a browser is opened, the way an ending that contradicts
+       --format is for image-compressor. */
+    const liar = await run("image-to-poster", picture, "--out",
+                           path.join(WORK, "poster.png"));
+    ok("an --out that promises a PNG is refused, because it would be a PDF",
+      liar.code === 1 && /lies about itself/.test(liar.err), liar.err.trim());
+
+    /* ------------------------------------------- and now the page itself -- */
+
+    const browser = await chromium.launch({ executablePath: CHROMIUM_BIN });
+    const ctx = await browser.newContext({ viewport: { width: 1250, height: 1400 },
+                                           acceptDownloads: true });
+    const tab = await ctx.newPage();
+    const errs = [];
+    tab.on("pageerror", (e) => errs.push("pageerror: " + e.message));
+    tab.on("console", (m) => {
+      if (m.type() === "error" && !/favicon|404/.test(m.text())) errs.push(m.text());
+    });
+
+    await tab.goto(pathToFileURL(path.join(REPO, "image-to-poster.html")).href);
+    await tab.setInputFiles("#fileInput", picture);
+    await tab.waitForFunction(() => window.CLI.image().ready, null, { timeout: 60000 });
+    await tab.fill("#across", "3");
+    await tab.selectOption("#paperSel", "a4");
+    await tab.selectOption("#turnSel", "portrait");
+    await tab.fill("#marginIn", "5");
+
+    const inTab = await tab.evaluate(() => ({
+      tally: document.getElementById("tally").textContent.replace(/\s+/g, " ").trim(),
+      across: document.getElementById("acrossNote").textContent,
+    }));
+    ok("the tab works out the same two sheets down as the terminal",
+      inTab.across === `${d.down} down follows from it`, inTab.across);
+    ok("and shows the same finished size and sharpness",
+      inTab.tally.includes(d.poster.metric) && inTab.tally.includes(`${d.dpi} dpi`),
+      `${inTab.tally.slice(0, 80)} — wanted ${d.poster.metric} and ${d.dpi} dpi`);
+
+    const byHand = path.join(WORK, "cli-poster-byhand.pdf");
+    fs.rmSync(byHand, { force: true });
+    const waiting = tab.waitForEvent("download", { timeout: 60000 });
+    await tab.click("#saveBtn");
+    const got = await waiting;
+    await got.saveAs(byHand);
+    ok("the tab names the file the terminal named", got.suggestedFilename() === wrote.name,
+      `${got.suggestedFilename()} against ${wrote.name}`);
+    /* Not byte for byte: a PDF carries the moment it was made in its
+       metadata, so two runs a second apart differ in the header whatever
+       the pages say. What has to match is the paper and the pages. */
+    const poppler = (exe, ...args) => {
+      try { return execFileSync(exe, args, { encoding: "utf8" }); } catch { return null; }
+    };
+    const shape = (file) => {
+      const said = poppler("pdfinfo", file);
+      return said === null ? null
+        : said.split("\n").filter((l) => /Pages|Page size/.test(l)).join(" | ");
+    };
+    if (shape(byHand) === null) {
+      console.log("SKIP  no poppler here, so the two PDFs go uncompared");
+    } else {
+      ok("and the two PDFs are the same paper and the same pile",
+        shape(byHand) === shape(byFlag), `${shape(byHand)}  ≠  ${shape(byFlag)}`);
+      ok("and the sheets are labelled identically",
+        poppler("pdftotext", byHand, "-") === poppler("pdftotext", byFlag, "-"), "");
+    }
+
+    ok("no page errors from image-to-poster.html", errs.length === 0, errs.join(" | "));
+    await browser.close();
+  }
 }
 
 process.exit(done());

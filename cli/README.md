@@ -13,6 +13,7 @@ node cli/run.mjs image-compressor photo.jpg --out small.webp --quality 70
 node cli/run.mjs playlist-to-audio "https://music.youtube.com/playlist?list=OLAK5uy_…"
 node cli/run.mjs uncrop covers/ --left 15%h --out wider/
 node cli/run.mjs discord-compressor clip.webm --out small.webm --res 720 --fps 30
+node cli/run.mjs image-to-poster photo.jpg --across 4 --out wall.pdf
 ```
 
 Games are not in this. A game is something you play.
@@ -434,6 +435,20 @@ about sound and about animations &mdash; and stops exactly at the encode,
 which needs an H.264 encoder this Chromium has not got. The suite says so
 where the checks are rather than leaving it to be assumed.
 
+**A guard can be right and unreachable at the same time.**
+`image-to-poster.html` refuses a margin that leaves no room on the sheet,
+and nothing can make it: the margin box stops at 40 mm, the smallest paper
+it knows is A5, and 148 less 80 is still 68 mm of sheet. Three checks were
+written against guards like that before anybody worked out they could not
+fire. What is reachable is the *box's* own end &mdash; a margin of 100 is
+refused with "the margin runs from 0 to 40 here" &mdash; so that is what the
+suite checks, and the guard underneath is written down at the foot of the
+file as covered only in the sense that something else is holding it up.
+The other half of the lesson: the sheet-count ceiling looked unreachable too
+until the fixture was a picture thirteen times taller than it is broad,
+which is a real shape somebody will hand it. Reach for a better fixture
+before reaching for the box.
+
 **A fresh profile forgets.** See *A browser that remembers*, above: it was
 costing a 206 MB download a picture before anybody noticed, because a single
 run looks exactly the same either way.
@@ -463,6 +478,12 @@ to remember that it happened.
       here whose job is partly to be read out loud: a page that compresses
       on one machine and not on another is nearly always that table
       differing. It lists both halves, the encoder's and the recorder's.
+- [x] **`image-to-poster.html`** &mdash; `<picture> --across --paper
+      --landscape --margin --overlap --format --quality --dpi --no-marks
+      --no-numbers --out`, and `papers`. The clearest case yet for "no
+      `--out`, nothing written": the bare command prints the plan and
+      renders nothing, so a sweep over `--across` costs arithmetic rather
+      than a PDF a time.
 - [x] **`playlist-to-audio.html`** &mdash; `<playlist> --tier --quality --to
       --only --cookies --shell --one-line --why` and the seven `--no-…`
       boxes, plus `tiers` and `sizes`. The first with no file at either end

@@ -746,6 +746,23 @@ Suites are named for the page they exercise. The ones worth knowing about:
   of the animation. The third breakage changed nothing because the behaviour
   has a second guard behind it, and the foot of the file says so rather than
   claiming coverage that is not there.
+- **`test-poster.mjs`** — the poster slicer, and the suite that checks
+  *where the picture landed* rather than that a PDF came out.
+
+  The fixture is a two-dimensional ramp, red rising left to right and green
+  top to bottom, so every point on the poster has a colour that says where
+  it came from. The PDF is rendered back with `pdftoppm` — to PPM, which is
+  a header and then the bytes, so nothing here could decode it differently
+  from the thing that wrote it — and every sheet is sampled at three places
+  and the colour held against what the painter put at that spot. A crop off
+  by a tile, a grid read down instead of across, a y axis the wrong way up
+  and a sheet cropped from the left edge every time all come out as a wrong
+  colour. Four of the nine deliberate breakages were caught by that one
+  check and nothing else.
+
+  It also checks the thing the page is really for: that a sheet carries
+  exactly the dots of the picture that fall on it, 500 of them where 1500
+  are spread over three sheets, neither invented nor thrown away.
 - **`test-caps*.mjs`** — the caption fetcher's route ladder, against
   `stubs/stub-yt.py`, which stands in for both a CORS relay and YouTube behind
   it so the whole path can be walked with neither reachable.
