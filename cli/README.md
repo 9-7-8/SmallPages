@@ -480,7 +480,7 @@ to remember that it happened.
       differing. It lists both halves, the encoder's and the recorder's.
 - [x] **`image-to-poster.html`** &mdash; `<picture> --across --paper
       --landscape --margin --overlap --format --quality --dpi --no-marks
-      --no-numbers --out`, and `papers`. The clearest case yet for "no
+      --no-numbers --no-seams --out`, and `papers`. The clearest case yet for "no
       `--out`, nothing written": the bare command prints the plan and
       renders nothing, so a sweep over `--across` costs arithmetic rather
       than a PDF a time.

@@ -156,6 +156,7 @@
         <div class="checks">
           <label><input type="checkbox" id="marksChk" checked> Cut marks</label>
           <label><input type="checkbox" id="numbersChk" checked> Number the sheets</label>
+          <label><input type="checkbox" id="seamsChk" checked> Mark the seams</label>
           <label><input type="checkbox" id="gridChk" checked> Show the cuts on the preview</label>
         </div>
       </div>
@@ -227,6 +228,17 @@
   where the next sheet's edge goes &mdash; lay it on top, line it up, tape it down. The poster
   comes out the same finished size either way, because the overlap is taken off the room each
   sheet contributes rather than added to the total.</p>
+
+  <p class="note"><strong>The marks on the edges tell you what tapes to what.</strong> Every
+  seam gets its own mark, printed in the margin of both the sheets that meet there: a
+  <em>letter</em> where two sheets join side to side, a <em>number</em> where one joins the sheet
+  above or below it. So an edge reading <em>C</em> goes against the only other edge in the pile
+  reading <em>C</em>, and if the two marks facing each other do not match, those two sheets do
+  not belong together &mdash; whatever the picture on them seems to say. It is the same mark
+  rather than a pair of them because matching two things is easier than remembering which of two
+  things follows the other. Each mark is only ever used once, so the right-hand edge of one sheet
+  cannot accidentally match a sheet three rows away. They sit in the margin, which means the trim
+  takes them off: match first, then cut, and nothing shows on the wall.</p>
 
   <p class="note"><strong>Print it at 100%.</strong> Every one of these sums is undone by a
   print dialogue set to <em>Fit to page</em>, which is what most of them default to: it rescales
@@ -471,6 +483,42 @@ function tileAt(p, col, row) {
   return { x: col * (p.pw - p.overlap), y: row * (p.ph - p.overlap), w: p.pw, h: p.ph };
 }
 
+/* --------------------------------------------------------- the seam marks -- */
+
+/* A, B … Z, AA, AB, the way a spreadsheet counts its columns. Four hundred
+   sheets hold more seams than the alphabet has letters, so the counting has
+   to carry rather than run out. */
+function seamLetter(n) {
+  let out = "";
+  for (let i = n + 1; i > 0; i = Math.floor((i - 1) / 26)) {
+    out = String.fromCharCode(65 + ((i - 1) % 26)) + out;
+  }
+  return out;
+}
+
+/* The marks on one sheet's four edges: a letter where it joins the sheet
+   beside it, a number where it joins the one above or below, and null on an
+   edge that is the edge of the poster and has nothing to meet.
+
+   Every mark appears exactly twice across the whole set, once on each of the
+   two edges that are taped together, which is the entire point of them. That
+   is also why each seam is counted on its own rather than each seam *line*:
+   one letter per line, repeated down the column, would match the right-hand
+   edge of a sheet to the left-hand edge of a sheet three rows away — a pair
+   that must not be taped together, carrying the mark that says it should. */
+function seamsAt(p, col, row) {
+  /* Vertical seams counted along each row in turn, p.across - 1 to a row;
+     horizontal ones along each gap in turn, p.across to a gap. */
+  const across = (c, r) => seamLetter(r * (p.across - 1) + c);
+  const down = (c, r) => String(r * p.across + c + 1);
+  return {
+    left: col > 0 ? across(col - 1, row) : null,
+    right: col < p.across - 1 ? across(col, row) : null,
+    top: row > 0 ? down(col, row - 1) : null,
+    bottom: row < p.down - 1 ? down(col, row) : null,
+  };
+}
+
 /* --------------------------------------------------------- drawing a tile -- */
 
 /* One sheet's worth of picture, at no more resolution than either the
@@ -530,12 +578,19 @@ function tileBlob(p, col, row) {
 async function buildPdf(onStep) {
   const p = plan();
   if (p.error) throw new Error(p.error);
-  const { PDFDocument, rgb, StandardFonts } = PDFLib;
+  const { PDFDocument, rgb, StandardFonts, degrees } = PDFLib;
   const format = formatOf();
 
   const out = await PDFDocument.create();
   const font = el("numbersChk").checked
     ? await out.embedFont(StandardFonts.Helvetica)
+    : null;
+  /* Bold, and a size up from the sheet numbers, because the two are in the
+     same margin and say different things: one is which sheet this is, the
+     other is which edge this edge tapes to. Not embedded at all for a
+     one-sheet poster, which has no seams for it to name. */
+  const seamFont = el("seamsChk").checked && p.sheets > 1
+    ? await out.embedFont(StandardFonts.HelveticaBold)
     : null;
 
   const W = p.sheet.w * MM;
@@ -595,6 +650,10 @@ async function buildPdf(onStep) {
         }
       }
 
+      /* How far along the bottom margin the sheet number reaches, so that
+         the seam mark centred in the same margin can be pushed clear of it
+         rather than printed through it. */
+      let labelEnd = 0;
       if (font) {
         const label = `R${row + 1} C${col + 1}  ·  ${done + 1} of ${p.sheets}`;
         const size = 7;
@@ -603,6 +662,7 @@ async function buildPdf(onStep) {
           // In the margin, under the picture, where a trim takes it away.
           page.drawText(label, { x: m, y: Math.max(1.5, (m - size) / 2 + 1),
                                  size, font, color: rgb(0.45, 0.45, 0.45) });
+          labelEnd = m + width;
         } else {
           /* No margin to put it in, so it goes on the picture on a white
              chip — visible, and the one thing you would cut off anyway. */
@@ -610,6 +670,79 @@ async function buildPdf(onStep) {
                                color: rgb(1, 1, 1), opacity: 0.85 });
           page.drawText(label, { x: m + 3, y: bottom + 3, size, font,
                                  color: rgb(0.3, 0.3, 0.3) });
+          labelEnd = m + width + 6;
+        }
+      }
+
+      /* The seam marks: a letter on each edge that joins the sheet beside
+         this one, a number on each edge that joins the one above or below,
+         and nothing on an edge that is the edge of the poster. The two
+         sheets meeting at a seam carry the same mark, so laying them down
+         the right way round is reading rather than guessing. */
+      if (seamFont) {
+        const marks = seamsAt(p, col, row);
+        const size = 9;
+        const wide = (t) => seamFont.widthOfTextAtSize(t, size);
+        const ink = rgb(0.15, 0.15, 0.15);
+
+        if (p.margin >= 4) {
+          /* Against the edge it names, inside the margin, so the pair on a
+             seam ends up a few millimetres apart once the sheets are side by
+             side — and so the trim takes them off with the rest of the
+             margin. That is the right moment for them to go: you match the
+             marks, then cut. The side ones read upwards, both of them the
+             same way round, which is what makes two of them comparable at a
+             glance.
+
+             Centred in the margin off the font's own ascent and descent
+             rather than off the point size, because a letter is not as tall
+             as its size and a turned one is not as wide as it looks: placed
+             by eye at a 5 mm margin, the left-hand mark crossed the trim
+             line by a third of a millimetre, and at the smallest margin the
+             page allows the right-hand one ran off the edge of the paper
+             altogether. Both were off by about the descender. */
+          const up = seamFont.heightAtSize(size, { descender: false });
+          const down = seamFont.heightAtSize(size) - up;
+          const gap = Math.max(0.5, (m - up - down) / 2);
+          if (marks.left) {
+            page.drawText(marks.left,
+              { x: gap + up, y: bottom + (roomH - wide(marks.left)) / 2,
+                size, font: seamFont, color: ink, rotate: degrees(90) });
+          }
+          if (marks.right) {
+            page.drawText(marks.right,
+              { x: m + roomW + gap + up, y: bottom + (roomH - wide(marks.right)) / 2,
+                size, font: seamFont, color: ink, rotate: degrees(90) });
+          }
+          if (marks.top) {
+            page.drawText(marks.top,
+              { x: m + (roomW - wide(marks.top)) / 2, y: H - m + gap + down,
+                size, font: seamFont, color: ink });
+          }
+          if (marks.bottom) {
+            page.drawText(marks.bottom,
+              { x: Math.max(labelEnd + 8, m + (roomW - wide(marks.bottom)) / 2),
+                y: gap + down, size, font: seamFont, color: ink });
+          }
+        } else {
+          /* Nowhere to put them but on the picture, so they go on white
+             chips just inside each edge — upright, because a rotated letter
+             on a chip is harder to read than a turned sheet is to hold. */
+          const chip = (t, x, y) => {
+            page.drawRectangle({ x: x - 3, y: y - 2.5, width: wide(t) + 6, height: size + 4,
+                                 color: rgb(1, 1, 1), opacity: 0.85 });
+            page.drawText(t, { x, y, size, font: seamFont, color: ink });
+          };
+          const midY = bottom + (roomH - size) / 2;
+          if (marks.left) chip(marks.left, m + 4, midY);
+          if (marks.right) chip(marks.right, m + roomW - wide(marks.right) - 4, midY);
+          if (marks.top) {
+            chip(marks.top, m + (roomW - wide(marks.top)) / 2, bottom + roomH - size - 4);
+          }
+          if (marks.bottom) {
+            chip(marks.bottom,
+              Math.max(labelEnd + 8, m + (roomW - wide(marks.bottom)) / 2), bottom + 4);
+          }
         }
       }
 
@@ -693,11 +826,56 @@ function draw() {
       }
     }
     ctx.restore();
+
+    /* The seam marks, one to a seam rather than one to each side of it:
+       on the preview the two edges are already touching, so the pair would
+       be the same mark printed twice in the same place. On the paper they
+       are a sheet apart, which is where printing both earns its keep. */
+    if (el("seamsChk").checked && p.sheets > 1) {
+      ctx.save();
+      const type = Math.max(10, Math.min(22, Math.round(p.pw * perMm * 0.12)));
+      ctx.font = `700 ${type}px ui-monospace, Menlo, Consolas, monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (let row = 0; row < p.down; row++) {
+        for (let col = 0; col < p.across; col++) {
+          const at = tileAt(p, col, row);
+          const marks = seamsAt(p, col, row);
+          if (marks.right) {
+            pill(ctx, marks.right, (at.x + at.w - p.overlap / 2) * perMm,
+                 (at.y + at.h / 2) * perMm, type);
+          }
+          if (marks.bottom) {
+            pill(ctx, marks.bottom, (at.x + at.w / 2) * perMm,
+                 (at.y + at.h - p.overlap / 2) * perMm, type);
+          }
+        }
+      }
+      ctx.restore();
+    }
   }
 
   stage.appendChild(canvas);
   showTally(p);
   return p;
+}
+
+/* A seam mark on the preview: dark behind, light in front, so it reads over
+   whatever picture it lands on. */
+function pill(ctx, text, cx, cy, type) {
+  const w = ctx.measureText(text).width + type * 0.8;
+  const h = type * 1.5;
+  ctx.fillStyle = "rgba(20, 20, 24, 0.82)";
+  if (ctx.roundRect) {
+    ctx.beginPath();
+    ctx.roundRect(cx - w / 2, cy - h / 2, w, h, h / 3);
+    ctx.fill();
+  } else {
+    // roundRect is recent enough that a browser without it still gets a mark.
+    ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
+  }
+  ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+  ctx.fillText(text, cx, cy);
 }
 
 /* A cut, or the strip two sheets share. Zero wide is a line, which is what a
@@ -834,7 +1012,8 @@ function sync() {
 }
 
 for (const id of ["across", "paperSel", "turnSel", "marginIn", "overlapIn",
-                  "marksChk", "numbersChk", "gridChk", "formatSel", "qualityIn", "dpiSel"]) {
+                  "marksChk", "numbersChk", "seamsChk", "gridChk", "formatSel",
+                  "qualityIn", "dpiSel"]) {
   el(id).addEventListener("input", sync);
 }
 
@@ -1008,6 +1187,7 @@ window.CLI = {
       if (o.quality != null) wantNumber(el("qualityIn"), o.quality, "the quality");
       if (o.marks != null) el("marksChk").checked = !!o.marks;
       if (o.numbers != null) el("numbersChk").checked = !!o.numbers;
+      if (o.seams != null) el("seamsChk").checked = !!o.seams;
 
       const p = sync();
       if (p.error) throw new Error(p.error);
@@ -1029,12 +1209,18 @@ window.CLI = {
         dpiCeiling: Number(el("dpiSel").value),
         marks: el("marksChk").checked && p.margin > 0,
         numbers: el("numbersChk").checked,
+        seams: el("seamsChk").checked && p.sheets > 1,
         name: pdfName(),
         sheetNames: [],
+        /* One entry a sheet, in the order the pages come out, so a terminal
+           and a suite can both check the marks against the page's own answer
+           rather than working the naming out a second way. */
+        seamMarks: [],
       };
       for (let row = 0; row < p.down; row++) {
         for (let col = 0; col < p.across; col++) {
           answer.sheetNames.push(sheetName(p, col, row, formatOf().ext));
+          answer.seamMarks.push(answer.seams ? seamsAt(p, col, row) : null);
         }
       }
 

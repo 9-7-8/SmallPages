@@ -1945,6 +1945,21 @@ const ihdrOf = (file) => {
       fs.readFileSync(byFlag).subarray(0, 5).toString("latin1") === "%PDF-",
       fs.readFileSync(byFlag).subarray(0, 8).toString("latin1"));
 
+    /* The seam marks, which are the page's own naming and must stay that
+       way: the terminal is told what they are rather than working them out,
+       so the only thing to check here is that it was told. */
+    ok("the plan names a mark for every edge that meets another sheet",
+      d.seams === true && d.seamMarks.length === d.sheets
+        && JSON.stringify(d.seamMarks[0]) === '{"left":null,"right":"A","top":null,"bottom":"1"}',
+      JSON.stringify(d.seamMarks.slice(0, 2)));
+
+    const plain = await json("image-to-poster", picture, "--across", "3",
+                             "--paper", "a4", "--margin", "5", "--no-seams");
+    ok("and --no-seams turns them off without touching anything else",
+      plain.seams === false && plain.seamMarks.every((m) => m === null)
+        && plain.sheets === d.sheets && plain.dpi === d.dpi,
+      `${plain.seams}, ${plain.sheets} sheets`);
+
     /* A name that promises something the page does not write is refused
        before a browser is opened, the way an ending that contradicts
        --format is for image-compressor. */
@@ -1982,6 +1997,22 @@ const ihdrOf = (file) => {
     ok("and shows the same finished size and sharpness",
       inTab.tally.includes(d.poster.metric) && inTab.tally.includes(`${d.dpi} dpi`),
       `${inTab.tally.slice(0, 80)} — wanted ${d.poster.metric} and ${d.dpi} dpi`);
+
+    /* The box in the tab against the flag in the terminal, both ways round,
+       because the naming lives in the page and this is the join where a
+       second copy of it would appear. Put back as it was afterwards, so the
+       file saved below is the default one. */
+    await tab.uncheck("#seamsChk");
+    const offInTab = await tab.evaluate(() => window.CLI.jobs.poster({}));
+    ok("unticking the box in the tab does what --no-seams does",
+      offInTab.seams === plain.seams
+        && JSON.stringify(offInTab.seamMarks) === JSON.stringify(plain.seamMarks),
+      `${offInTab.seams} against ${plain.seams}`);
+    await tab.check("#seamsChk");
+    const onInTab = await tab.evaluate(() => window.CLI.jobs.poster({}));
+    ok("and with it ticked the tab names the seams the terminal named",
+      JSON.stringify(onInTab.seamMarks) === JSON.stringify(d.seamMarks),
+      JSON.stringify(onInTab.seamMarks.slice(0, 2)));
 
     const byHand = path.join(WORK, "cli-poster-byhand.pdf");
     fs.rmSync(byHand, { force: true });

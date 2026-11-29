@@ -26,7 +26,7 @@ export const page = "image-to-poster.html";
 export const summary = "one picture blown up across a pile of ordinary paper, "
   + "as a PDF with a sheet on every page";
 
-export const booleans = ["landscape", "no-marks", "no-numbers"];
+export const booleans = ["landscape", "no-marks", "no-numbers", "no-seams"];
 
 export const usage = `a picture across several sheets of paper, out of
 image-to-poster.html.
@@ -49,6 +49,7 @@ Options
                                 comes out the same size either way
   --no-marks                    leave the cut marks off
   --no-numbers                  leave the row and column off each sheet
+  --no-seams                    leave the matching marks off the edges
 
   --format jpg|png              what each sheet is drawn as inside the PDF
   --quality <40-100>            for JPEG; the page's slider sits at 88
@@ -150,7 +151,7 @@ export async function run({ words, flags, open }) {
   if (fs.statSync(full).isDirectory()) throw new Error(`${file} is a directory`);
 
   only(flags, ["across", "paper", "landscape", "margin", "overlap", "no-marks",
-               "no-numbers", "format", "quality", "dpi", "out"]);
+               "no-numbers", "no-seams", "format", "quality", "dpi", "out"]);
 
   const dest = destination(flags);
   const asked = {
@@ -168,6 +169,7 @@ export async function run({ words, flags, open }) {
     turn: flags.landscape ? "landscape" : null,
     marks: flags["no-marks"] ? false : null,
     numbers: flags["no-numbers"] ? false : null,
+    seams: flags["no-seams"] ? false : null,
     bytes: !!dest,
   };
   for (const key of Object.keys(asked)) if (asked[key] === null) delete asked[key];
@@ -193,6 +195,10 @@ export async function run({ words, flags, open }) {
       wrote = near.startsWith("..") ? target : near;
     }
 
+    /* `seamMarks` stays in the answer, unlike the per-sheet file names: it
+       is part of what this poster *is* rather than a detail of saving the
+       sheets one by one, and a tape-up list is a reasonable thing to want
+       out of --json. */
     const { bytes, sheetNames, ...answer } = said;
     answer.wrote = wrote;
 
@@ -215,6 +221,11 @@ export async function run({ words, flags, open }) {
         lines.push("", ...wrap(`Turned the other way this picture would use ${d.otherWay.used}%`
           + ` of the paper rather than ${d.used}%, on ${d.otherWay.sheets} sheets.`
           + ` ${d.paper.turned ? "Drop --landscape" : "Add --landscape"} to see it.`));
+      }
+      if (d.seams) {
+        lines.push("", ...wrap("Every seam is marked in the margin of both the sheets that"
+          + " meet there — a letter where two sheets join side to side, a number where one"
+          + " joins the sheet above or below. Match the marks, then trim."));
       }
       lines.push("",
         d.wrote

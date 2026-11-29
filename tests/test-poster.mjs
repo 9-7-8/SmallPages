@@ -312,10 +312,14 @@ if (!info) {
     info.split('\n').find((l) => /Page size/.test(l)));
 
   const labels = poppler('pdftotext', F('poster.pdf'), '-');
+  /* Pulled out rather than matched against the whole of the text, which now
+     has the seam marks threaded through it in reading order. */
+  const named = [...labels.replace(/\s+/g, ' ').matchAll(/R\d+ C\d+ · \d+ of \d+/g)]
+    .map((m) => m[0]).join(' ');
   ok('the sheets are numbered by row and column, in the order they are laid out',
-    labels.replace(/\s+/g, ' ').includes('R1 C1 · 1 of 6 R1 C2 · 2 of 6 R1 C3 · 3 of 6 '
-      + 'R2 C1 · 4 of 6 R2 C2 · 5 of 6 R2 C3 · 6 of 6'),
-    labels.replace(/\s+/g, ' ').slice(0, 120));
+    named === 'R1 C1 · 1 of 6 R1 C2 · 2 of 6 R1 C3 · 3 of 6 '
+      + 'R2 C1 · 4 of 6 R2 C2 · 5 of 6 R2 C3 · 6 of 6',
+    named.slice(0, 140));
 
   /* No upscaling: a sheet carries exactly the dots of the picture that fall
      on it, which for 1500 across three sheets is 500 each. A page that
@@ -372,15 +376,189 @@ if (!info) {
     JSON.stringify(edge));
 }
 
+/* ----------------------------------------------------------- the seams -- */
+
+/* The marks that say what tapes to what. Read out of the PDF with their
+   positions, not just their text, because the whole claim being made is
+   about *which edge* each one is on: a suite that only checked the letters
+   were present would pass a page that printed all of them in one corner.
+   `pdftotext -bbox` gives a box a word at a time, which is enough to say
+   which margin it sits in. */
+console.log('--- the marks on the edges ---');
+
+/* Six across and three down, not the 3 × 2 the rest of the PDF half uses,
+   because the naming has a stride in it both ways and neither may be taken
+   on trust. A 3 × 2 poster has one horizontal gap, so the row stride is
+   multiplied by nought every time and a wrong one cannot show. A square
+   grid hides the same bug differently: with three across and three down,
+   `row × across` and `row × down` are the same number, and this picture on
+   A4 landscape comes out square at every width worth trying. So: portrait,
+   where the two are 6 and 3 and a mix-up has somewhere to show up. */
+const grid = await poster({ across: 6, paper: 'a4', turn: 'portrait', margin: 5,
+                            overlap: 0, bytes: true });
+fs.writeFileSync(F('poster-seams.pdf'), Buffer.from(grid.bytes));
+const SEAMS = (grid.across - 1) * grid.down + grid.across * (grid.down - 1);
+ok('the poster the marks are read off is wide and tall enough to prove them',
+  grid.across === 6 && grid.down === 3 && grid.across !== grid.down && SEAMS === 27,
+  `${grid.across} × ${grid.down}, ${SEAMS} seams`);
+
+if (HAVE_POPPLER) {
+  const boxes = poppler('pdftotext', '-bbox', F('poster-seams.pdf'), '-');
+  const pages = boxes.split(/<page\b/).slice(1).map((chunk) => {
+    const size = chunk.match(/width="([\d.]+)" height="([\d.]+)"/);
+    return {
+      w: Number(size[1]),
+      h: Number(size[2]),
+      words: [...chunk.matchAll(
+        /<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)<\/word>/g)]
+        .map((m) => ({ x1: +m[1], y1: +m[2], x2: +m[3], y2: +m[4], text: m[5] })),
+    };
+  });
+  ok('every sheet is a page with words on it', pages.length === grid.sheets
+    && pages.every((pg) => pg.words.length > 0), `${pages.length} pages`);
+
+  /* The margin, in points, and the picture box inside it. `pdftotext` counts
+     y down from the top, which is the other way up from the PDF itself. */
+  const M = 5 * (72 / 25.4);
+  const edgeOf = (pg, word) => {
+    const sides = [];
+    if (word.x2 <= M + 0.01) sides.push('left');
+    if (word.x1 >= pg.w - M - 0.01) sides.push('right');
+    if (word.y2 <= M + 0.01) sides.push('top');
+    if (word.y1 >= pg.h - M - 0.01) sides.push('bottom');
+    return sides;
+  };
+
+  /* Telling a seam mark from the sheet number, which shares the bottom
+     margin with it and whose `1 of 6` is two bare numbers. The mark is set a
+     size up and in bold, so the dimension carrying the type size measures
+     8.3 points against the number's 6.5 — and *which* dimension that is
+     swaps over, because the marks in the side margins are turned on their
+     side. Reading the width of a turned mark as its height is what the first
+     draft of this did, and it quietly found none of the letters at all while
+     still passing the two checks that only look at the numbers. */
+  const bold = (pg, word, sides) => (sides[0] === 'left' || sides[0] === 'right'
+    ? word.x2 - word.x1 : word.y2 - word.y1) > 7.5;
+  const marks = pages.map((pg) => {
+    const out = {};
+    for (const word of pg.words) {
+      if (!/^[A-Z]+$|^\d+$/.test(word.text)) continue;
+      const sides = edgeOf(pg, word);
+      if (sides.length !== 1 || !bold(pg, word, sides)) continue;
+      out[sides[0]] = word.text;
+    }
+    return out;
+  });
+
+  /* What the page itself says the marks are, rather than a second guess at
+     the naming here. If the page's own naming is wrong, the checks after
+     this one still catch it: they are about the shape of the answer rather
+     than its text. Sides sorted on both halves, because the PDF gives them
+     in reading order and the page in the order it names its edges. */
+  const tidy = (m) => Object.entries(m).filter(([, v]) => v != null)
+    .map(([k, v]) => `${k}=${v}`).sort().join(',');
+  ok('the marks in the PDF are the ones the page says it put there',
+    marks.map(tidy).join(' | ') === grid.seamMarks.map(tidy).join(' | '),
+    marks.map(tidy).join(' | '));
+
+  ok('a letter on the edges that join side to side',
+    marks.every((m) => [m.left, m.right].every((t) => t == null || /^[A-Z]+$/.test(t))),
+    JSON.stringify(marks.map((m) => [m.left, m.right])));
+  ok('and a number on the edges that join top to bottom',
+    marks.every((m) => [m.top, m.bottom].every((t) => t == null || /^\d+$/.test(t))),
+    JSON.stringify(marks.map((m) => [m.top, m.bottom])));
+
+  /* The outer edge of the poster has nothing to meet, so it carries nothing:
+     3 across by 2 down means the left column has no left mark, the top row
+     no top mark, and so on. A page that marked all four edges of every sheet
+     would be handing out marks that can never be matched. */
+  const at = (i) => ({ row: Math.floor(i / grid.across), col: i % grid.across });
+  const onlyWhereThey = marks.filter((m, i) => {
+    const { row, col } = at(i);
+    return (col === 0) === (m.left == null)
+      && (col === grid.across - 1) === (m.right == null)
+      && (row === 0) === (m.top == null)
+      && (row === grid.down - 1) === (m.bottom == null);
+  });
+  ok('and nothing at all on the edges that are the edge of the poster',
+    onlyWhereThey.length === grid.sheets,
+    `${onlyWhereThey.length} of ${grid.sheets} sheets marked only where they meet another`);
+
+  /* The point of the whole feature: each mark is on exactly two edges, and
+     those two edges are the two that get taped together. */
+  const where = new Map();
+  marks.forEach((m, i) => {
+    for (const [side, text] of Object.entries(m)) {
+      const key = `${/left|right/.test(side) ? 'across' : 'down'} ${text}`;
+      if (!where.has(key)) where.set(key, []);
+      where.get(key).push({ sheet: i, side });
+    }
+  });
+  ok('every mark is used exactly twice and no more',
+    where.size === SEAMS && [...where.values()].every((v) => v.length === 2),
+    JSON.stringify([...where].map(([k, v]) => [k, v.map((e) => `${e.sheet}${e.side[0]}`)])));
+
+  const joins = [...where.entries()].filter(([key, v]) => {
+    if (v.length !== 2) return false;
+    const [a, b] = v;
+    const pa = at(a.sheet), pb = at(b.sheet);
+    return key.startsWith('across')
+      // Side by side on the same row, and facing each other.
+      ? pa.row === pb.row && Math.abs(pa.col - pb.col) === 1
+        && new Set([a.side, b.side]).size === 2
+        && (pa.col < pb.col ? a.side === 'right' && b.side === 'left'
+                            : a.side === 'left' && b.side === 'right')
+      // One above the other in the same column, and facing each other.
+      : pa.col === pb.col && Math.abs(pa.row - pb.row) === 1
+        && (pa.row < pb.row ? a.side === 'bottom' && b.side === 'top'
+                            : a.side === 'top' && b.side === 'bottom');
+  });
+  ok('and the two edges it is on are the two that tape together, facing each other',
+    joins.length === SEAMS, `${joins.length} of ${SEAMS} seams`);
+
+  /* They are in the margin, which is what lets the trim take them off. A
+     mark inside the trim line would end up on the wall. */
+  /* No size test here on purpose: with a margin set, the sheet number is in
+     the margin too, so *any* bare letter or number on the picture is wrong
+     however it is set. */
+  const inside = pages.flatMap((pg) => pg.words.filter(
+    (word) => /^[A-Z]+$|^\d+$/.test(word.text) && edgeOf(pg, word).length === 0));
+  ok('and all of them are inside the margin, so a trim takes them off',
+    inside.length === 0, JSON.stringify(inside.slice(0, 3)));
+}
+
+/* Turning them off is the only way to get a clean margin, so it has to
+   work on its own as well as alongside the sheet numbers. */
+const noSeams = await poster({ across: 3, paper: 'a4', turn: 'portrait', margin: 5,
+                               overlap: 0, seams: false, bytes: true });
+fs.writeFileSync(F('poster-noseams.pdf'), Buffer.from(noSeams.bytes));
+ok('with the seam marks off the page says so', noSeams.seams === false
+  && noSeams.seamMarks.every((m) => m === null), JSON.stringify(noSeams.seams));
+if (HAVE_POPPLER) {
+  const left = poppler('pdftotext', F('poster-noseams.pdf'), '-').replace(/\s+/g, ' ').trim();
+  ok('and the sheet numbers are still there with nothing else beside them',
+    left === 'R1 C1 · 1 of 6 R1 C2 · 2 of 6 R1 C3 · 3 of 6 '
+      + 'R2 C1 · 4 of 6 R2 C2 · 5 of 6 R2 C3 · 6 of 6',
+    left.slice(0, 140));
+}
+
+/* A poster of one sheet has no seams at all, which is a different thing from
+   having them turned off: there is nothing to mark. */
+const alone = await poster({ across: 1, paper: 'a4', turn: 'portrait', margin: 5,
+                             overlap: 0, bytes: true });
+ok('a one-sheet poster has no seams to mark and says so',
+  alone.sheets === 1 && alone.seams === false, `${alone.sheets} sheets, seams ${alone.seams}`);
+
 /* ------------------------------------------------------------- the knobs -- */
 
 console.log('--- the knobs that change the file ---');
 
 const bare = await poster({ across: 2, paper: 'a4', turn: 'landscape', margin: 5,
-                            overlap: 0, numbers: false, marks: false, bytes: true });
+                            overlap: 0, numbers: false, marks: false, seams: false,
+                            bytes: true });
 fs.writeFileSync(F('poster-bare.pdf'), Buffer.from(bare.bytes));
 if (HAVE_POPPLER) {
-  ok('with the numbering off there is no text on the sheets at all',
+  ok('with the numbering and the seam marks off there is no text on the sheets at all',
     poppler('pdftotext', F('poster-bare.pdf'), '-').replace(/\s/g, '') === '',
     JSON.stringify(poppler('pdftotext', F('poster-bare.pdf'), '-').slice(0, 60)));
   ok('and turning the paper turns the pages',
@@ -488,6 +666,33 @@ process.exit(done());
  *     to agree. That one was a real gap: the discriminating case is a tall
  *     picture on landscape sheets, where turning it leaves 27 mm less blank
  *     and gains nothing at all, and there is now a check that says so.
+ *
+ * The seam marks went through six breakages of their own and every one was
+ * caught, most of them twice over:
+ *
+ *   - **Left and right swapped**, so each mark named the seam on the other
+ *     side of the sheet. Four checks.
+ *   - **One letter a seam line rather than one a seam** — the tempting
+ *     simplification, and the whole reason the naming is not that: it gives
+ *     the same letter to six edges, three of which must never be taped
+ *     together. Caught by the mark being used six times instead of twice.
+ *   - **The row stride in the numbers taken from `down` instead of
+ *     `across`**, which is what the 6 × 3 poster is there for: at 3 × 2 the
+ *     stride is multiplied by nought and at 3 × 3 the two are the same
+ *     number, so neither shape can see it.
+ *   - **Letters down and numbers across.** Four checks.
+ *   - **Marked on all four edges whether or not there is a neighbour**,
+ *     handing out marks that can never be matched. Three checks.
+ *   - **Printed inside the trim line** rather than in the margin, where the
+ *     mark would survive the cut and end up on the wall. Five checks.
+ *
+ * One of those six was a breakage of the suite rather than of the page, and
+ * the more useful for it: reading the height of a mark set on its side,
+ * which is its advance rather than its type size. The letters in the side
+ * margins were found by nothing at all, while the two checks that look only
+ * at the numbers went on passing — a suite that was quietly checking half of
+ * what it claimed. The test for a mark is now keyed to which margin it sits
+ * in, because that is what decides which way round it is.
  *
  * And one thing covered only in the sense that something else holds it up:
  * the guard against a margin that leaves no room on the sheet cannot fire.
