@@ -79,7 +79,7 @@ console.log("--- the word list ---");
     return { total, answers, lens, unsorted, bad: bad.slice(0, 5) };
   });
   ok("the list is the whole of what was built", facts.total === 86733, String(facts.total));
-  ok("and a third of it may be the hidden word", facts.answers === 32940, String(facts.answers));
+  ok("and a quarter of it may be the hidden word", facts.answers === 24051, String(facts.answers));
   ok("every length from three to ten has words in it",
     Object.values(facts.lens).every((c) => c > 700), JSON.stringify(facts.lens));
   ok("every word is lower-case letters and the length it is filed under",
@@ -98,6 +98,42 @@ console.log("--- the word list ---");
   ok("and made-up ones are not", probe.no.length === 0, JSON.stringify(probe.no));
   ok("nothing shorter than three or longer than ten is in it",
     probe.short === false && probe.long === false, JSON.stringify(probe));
+}
+
+/* A third of the five-letter answers used to be plurals, which made a
+   trailing S nearly free: guess one and it was right a third of the time.
+   They are still perfectly legal guesses and are simply never the hidden
+   word, so what is checked is the share of the answers that end in S, and
+   that the ones which survive are the words that merely happen to — abyss,
+   atlas, basis — rather than another word with an S on the end. */
+{
+  const plural = await page.evaluate(() => {
+    const out = {};
+    for (let n = GAME.MIN_LEN; n <= GAME.MAX_LEN; n++) {
+      const words = GAME.pickable(n).map((i) => GAME.wordAt(n, i));
+      const ess = words.filter((w) => w.endsWith("s"));
+      out[n] = {
+        share: Math.round((ess.length / words.length) * 1000) / 10,
+        /* An answer ending in S whose stem is itself a word is the thing
+           that was taken out; any left are the ones this misses. */
+        stems: ess.filter((w) => GAME.isWord(w.slice(0, -1))
+          || (w.endsWith("es") && GAME.isWord(w.slice(0, -2)))).slice(0, 4),
+      };
+    }
+    return out;
+  });
+  ok("hardly any answer ends in s any more, at any length",
+    Object.values(plural).every((x) => x.share <= 5),
+    JSON.stringify(Object.fromEntries(Object.entries(plural).map(([k, v]) => [k, v.share]))));
+  ok("and none of the ones that do is just another word with an s on it",
+    Object.values(plural).every((x) => x.stems.length === 0),
+    JSON.stringify(Object.fromEntries(Object.entries(plural).map(([k, v]) => [k, v.stems]))));
+  const keeps = await page.evaluate(() => {
+    const words = new Set(GAME.pickable(5).map((i) => GAME.wordAt(5, i)));
+    return ["abyss", "atlas", "basis", "chaos", "chess"].filter((w) => words.has(w));
+  });
+  ok("a word that merely happens to end in s is still allowed to be the answer",
+    keeps.length === 5, JSON.stringify(keeps));
 }
 
 /* Every word the game can set as an answer has to be a word it will accept
@@ -184,7 +220,7 @@ await fresh({ len: 5, tries: 6, seed: 1, hard: false });
   });
   ok("and there is nothing offering the next word before this one is over",
     !before.attr && !before.shown, JSON.stringify(before));
-  ok("the same number is always the same word", s.answer === "quits", s.answer);
+  ok("the same number is always the same word", s.answer === "dally", s.answer);
 }
 
 await page.keyboard.type("crane");
@@ -242,24 +278,24 @@ await page.keyboard.press("Enter");
 
 /* The case that separates "the best that is known" from "the last thing
    said": one guess in which the same letter comes back two different ways.
-   Against QUITS, SISSY has its first S somewhere else and its third and
-   fourth not in the word at all, because there is only one S to find. The
-   key has to keep the first answer, not the last. Without this the check
-   above passes a keyboard that simply overwrites, which it did. */
+   KAYAK against DALLY has its first A in the right place and its second not
+   in the word at all, because there is only one A to find. The key has to
+   keep the first answer, not the last. Without this the check above passes
+   a keyboard that simply overwrites, which it did. */
 {
   await fresh({ len: 5, tries: 6, seed: 1, hard: false });
-  await page.keyboard.type("sissy");
+  await page.keyboard.type("kayak");
   await page.keyboard.press("Enter");
   const got = await page.evaluate(() => ({
     row: GAME.S.rows[0].marks,
-    s: document.querySelector('#keys button[data-key="s"]').getAttribute("data-state"),
-    y: document.querySelector('#keys button[data-key="y"]').getAttribute("data-state"),
+    a: document.querySelector('#keys button[data-key="a"]').getAttribute("data-state"),
+    k: document.querySelector('#keys button[data-key="k"]').getAttribute("data-state"),
   }));
   ok("the same letter can come back two ways in one guess",
-    new Set(got.row.filter((m, i) => "sissy"[i] === "s")).size === 2, JSON.stringify(got.row));
+    new Set(got.row.filter((m, i) => "kayak"[i] === "a")).size === 2, JSON.stringify(got.row));
   ok("and the key keeps the better of them, not the later",
-    got.s === "elsewhere", JSON.stringify(got));
-  ok("while a letter that was only ever absent stays absent", got.y === "gone", String(got.y));
+    got.a === "right", JSON.stringify(got));
+  ok("while a letter that was only ever absent stays absent", got.k === "gone", String(got.k));
 }
 
 /* A guess that is not a word costs nothing. */
@@ -283,7 +319,7 @@ await page.keyboard.press("Enter");
 
 /* Winning, and the grid that can be copied out of it. */
 {
-  await page.keyboard.type("quits");
+  await page.keyboard.type("dally");
   await page.keyboard.press("Enter");
   const s = await S();
   ok("getting it says so", s.over && s.over.won === true, JSON.stringify(s.over));
@@ -308,13 +344,13 @@ await page.keyboard.press("Enter");
 /* Running out. */
 await fresh({ len: 5, tries: 3, seed: 1, hard: false });
 {
-  for (const w of ["abbey", "stone", "crane"]) {
+  for (const w of ["abhor", "stone", "crane"]) {
     await page.keyboard.type(w);
     await page.keyboard.press("Enter");
   }
   const s = await S();
   ok("running out of chances ends it", s.over && s.over.won === false, JSON.stringify(s.over));
-  ok("and the page tells you what it was", /It was QUITS/.test(s.say), s.say);
+  ok("and the page tells you what it was", /It was DALLY/.test(s.say), s.say);
 }
 
 /* ------------------------------------------------------- hard mode -- */
@@ -323,21 +359,21 @@ console.log("--- hard mode ---");
 
 await fresh({ len: 5, tries: 6, seed: 1, hard: true });
 {
-  await page.keyboard.type("stone");
-  await page.keyboard.press("Enter");        // s and t are in quits somewhere
+  await page.keyboard.type("abhor");
+  await page.keyboard.press("Enter");         // the A of DALLY, and nothing pinned
   const s = await S();
   ok("the first guess is free", s.rows.length === 1, JSON.stringify(s.rows));
-  await page.keyboard.type("crane");          // drops both
+  await page.keyboard.type("stone");          // drops it
   await page.keyboard.press("Enter");
   const after = await S();
   ok("a guess that throws away a letter you were shown is refused",
     after.rows.length === 1, JSON.stringify(after.rows.map((r) => r.word)));
   ok("and the page names the letter it wants",
-    /has to use [ST]/.test(after.say), after.say);
+    /has to use A/.test(after.say), after.say);
   for (let i = 0; i < 5; i++) await page.keyboard.press("Backspace");
-  await page.keyboard.type("quits");
+  await page.keyboard.type("dally");
   await page.keyboard.press("Enter");
-  ok("and a guess that keeps them is taken", (await S()).rows.length === 2, "");
+  ok("and a guess that keeps it is taken", (await S()).rows.length === 2, "");
 }
 
 /* A letter pinned in place has to stay in it. */
@@ -406,7 +442,7 @@ for (const [len, tries] of [[3, 6], [10, 4], [7, 12]]) {
 console.log("--- read without the colours ---");
 
 await fresh({ len: 5, tries: 6, seed: 1, hard: false });
-await page.keyboard.type("quint");
+await page.keyboard.type("kayak");
 await page.keyboard.press("Enter");
 const look = async () => page.evaluate(() => {
   const out = {};
