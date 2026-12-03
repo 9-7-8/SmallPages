@@ -463,6 +463,27 @@ Suites are named for the page they exercise. The ones worth knowing about:
   one already does. A hand that chased the odd bulb out instead of stirring
   was tried and is worse on all four, which is why the stirring one is the
   yardstick.
+- **`games/test-matryoshka.mjs`** — the nesting-doll noughts and crosses.
+  Every position it can reach by playing is reached by playing: dolls go down
+  with two clicks, get dragged from square to square with real pointer
+  movement, and go down again from the keyboard with no pointer involved at
+  all. What is read back afterwards is the board, the canvas and the words on
+  screen. The two sections that matter are the uncovering and the ladder.
+  Uncovering is the rule the game turns on — a move that reveals the other
+  side's third square loses there and then, and one that completes both rows
+  goes to whoever made it — and both are played out rather than asserted of a
+  function. The ladder duels the three strengths against each other six games
+  each, both ways round, because moving first is worth a great deal here and a
+  ladder that only holds for whoever opens is not one. That is what found the
+  search throwing its best answer away: an iteration that ran out of node
+  budget part way through was overwriting the good result from the depth
+  below, and the strongest setting was losing three games in eight to a search
+  one ply deep. Also checked: that a stack is strictly increasing at every
+  frame of a slide and not only once it has landed, that the page never plays
+  an illegal move over four games, and that two equal searches always finish —
+  there is no draw in this game, so a pair that would not commit would shuffle
+  for ever.
+
 - **`games/test-gridlock.mjs`** — the traffic game. Drawing is done with real
   pointer drags and checked as road: one-way the way it was dragged, two-way
   only after a drag back over it, refused into a blob that makes cars or out

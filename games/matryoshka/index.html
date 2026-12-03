@@ -1,0 +1,1017 @@
+<!DOCTYPE html>
+<!-- Matryoshka, from SmallPages <https://github.com/9-7-8/SmallPages>
+     Copyright (C) 2026 Ixora. SPDX-License-Identifier: GPL-3.0-or-later
+     Free software with no warranty, under the GNU General Public License,
+     version 3 or later: see LICENSE in the repository, or
+     <https://www.gnu.org/licenses/>. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Matryoshka</title>
+<link rel="stylesheet" href="../../theme.css">
+<link rel="icon" type="image/svg+xml" href="../../favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="../../favicon-32.png">
+<link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+<style>
+  /* Layout and sizing only. Colour, type and component styling live in
+     theme.css, and this page declares no colour of its own at all: the two
+     sides are told apart by fill against outline and by the mark they carry,
+     a cross or a ring, so the board reads in one hue and would read in none.
+     That is cheaper than it sounds here — a side is a shape, not a team. */
+
+  body { margin: 0; padding: 2.6rem 1.5rem 5rem; min-height: 100vh; }
+  main { max-width: 1040px; margin: 0 auto; }
+
+  h1 { margin-bottom: 0.4rem; }
+  p.lede { margin: 0 0 1.8rem; max-width: 54ch; }
+
+  .bar {
+    display: flex; align-items: center; gap: 0.9rem;
+    flex-wrap: wrap; margin-bottom: 1rem;
+  }
+  .bar .tally { font-family: var(--mono); font-size: 0.78rem; color: var(--text-faint); }
+
+  .board { position: relative; width: fit-content; margin: 0 auto 1rem; }
+  canvas { display: block; touch-action: none; cursor: pointer; }
+
+  .banner {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 0.7rem;
+    background: hsl(var(--h) var(--s-line) 3% / 0.88); text-align: center;
+    padding: 1rem;
+  }
+  /* [hidden] loses to display:flex unless it is said again here. */
+  .banner[hidden] { display: none; }
+  .banner .head { font-size: 1.3rem; color: var(--neon); text-shadow: var(--text-glow); }
+  .banner .why { font-size: 0.85rem; color: var(--text-dim); max-width: 34ch; }
+
+  .controls { display: flex; gap: 0.8rem; flex-wrap: wrap; justify-content: center; }
+
+  .notes { margin-top: 2.6rem; display: grid; gap: 1.2rem; }
+  @media (min-width: 760px) { .notes { grid-template-columns: 1fr 1fr; } }
+  .notes h2 { margin-top: 0; }
+
+  p.status { text-align: center; min-height: 1.4em; }
+
+  ul.key {
+    list-style: none; padding: 0; margin: 1rem auto 0; display: flex;
+    gap: 1.1rem; flex-wrap: wrap; justify-content: center;
+    font-size: 0.74rem; color: var(--text-faint);
+  }
+  ul.key b { color: var(--text-dim); font-weight: 500; }
+
+  @media (max-width: 480px) {
+    body { padding: 1.6rem 0.75rem 3rem; }
+    .controls { gap: 0.5rem; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <a class="home" href="../index.html">&larr; games</a>
+  <h1>Matryoshka</h1>
+  <p class="lede">Noughts and crosses with dolls that nest: a bigger one swallows a smaller
+  one and sits where it stood. Nothing on this board is settled, because everything you
+  cover is still under there waiting to come back.</p>
+
+  <div class="bar">
+    <div class="seg" id="modeSeg">
+      <button type="button" data-mode="cpu" aria-pressed="true">Against the page</button>
+      <button type="button" data-mode="two" aria-pressed="false">Two players</button>
+    </div>
+    <div class="seg" id="skillSeg">
+      <button type="button" data-skill="0" aria-pressed="false">Gentle</button>
+      <button type="button" data-skill="1" aria-pressed="true">Steady</button>
+      <button type="button" data-skill="2" aria-pressed="false">Sharp</button>
+    </div>
+    <span class="tally" id="tally"></span>
+  </div>
+
+  <div class="board" id="board">
+    <canvas id="cv" width="420" height="620" role="img" aria-label="The board"></canvas>
+    <div class="banner" id="banner" hidden>
+      <span class="head" id="bHead"></span>
+      <span class="why" id="bWhy"></span>
+      <button id="bAgain">Play again</button>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button type="button" id="again">New game</button>
+    <button type="button" id="undo" class="ghost">Undo</button>
+  </div>
+
+  <p class="status" id="say"></p>
+
+  <ul class="key">
+    <li><b>Arrows</b> move the pointer</li>
+    <li><b>1 2 3</b> take a doll off your shelf</li>
+    <li><b>Enter</b> lift or set down</li>
+    <li><b>Esc</b> put it back</li>
+    <li><b>N</b> new game</li>
+    <li><b>U</b> undo</li>
+  </ul>
+
+  <div class="notes">
+    <section class="card">
+      <h2>How it goes</h2>
+      <p>Three in a row wins, and you have six dolls to do it with: two small, two middling,
+      two big. On your turn you either take a doll off your shelf and set it on the board, or
+      pick up one of your own dolls already on the board and move it somewhere else. You may
+      not pass.</p>
+      <p>A doll goes on an empty square, or <em>on top of a doll smaller than it</em> &mdash;
+      anybody's, including your own. The swallowed one is not taken off the board. It is
+      underneath, and the square counts as belonging to whoever is on top. Every square shows
+      what is buried in it as small marks in the corner, because the whole game turns on
+      remembering.</p>
+      <p>So the move that wins you the game is often the one that loses it. Lift a big doll
+      off the middle and you may have just uncovered the third of your opponent's row,
+      which they had three turns ago and have been waiting for ever since. <b>If your move
+      leaves your opponent with three in a row and you without one, they win.</b> If it
+      leaves you both with three, you win: your move is the one that finished.</p>
+      <p>Against the page there are three strengths. <b>Gentle</b> looks one move ahead, so
+      it takes a win it can see and misses most of the rest. <b>Steady</b> looks three.
+      <b>Sharp</b> looks as far as it can inside a fixed budget and will bury a doll of yours
+      it does not need to, just to take the square away from you.</p>
+    </section>
+    <section class="card">
+      <h2>What it is not</h2>
+      <p>It is not the board game it is modelled on, which is somebody's product with
+      somebody's artwork; the rules of noughts and crosses with nesting pieces are not
+      anybody's, and the dolls here are drawn in this page.</p>
+      <p><b>There is no draw here, and no repetition rule.</b> Two players who both refuse
+      to commit can shuffle the same two dolls between the same two squares until one of them
+      gets bored, and the page will let them &mdash; a real draw needs a position to repeat
+      with the same player to move, and counting that honestly is more bookkeeping than this
+      is worth. Against the page you will not see it, because the search always prefers a
+      move that improves its position to one that does not.</p>
+      <p>The page cannot bluff and does not pretend to. It has no idea what you have noticed,
+      so it will happily leave a doll of yours half-buried where a person would see you
+      looking at it. <b>Gentle</b> is not a person playing badly either; it is the same
+      search with its eyes shut, which fails in a very regular way once you spot it.</p>
+      <p>Nothing here is random. The same moves against the same strength give the same game
+      every time, which is what makes a lost position worth replaying &mdash; and the one
+      thing it costs is that the page has no repertoire and will walk into the same opening
+      trap twice.</p>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+
+/* ============================================================== the rules ===
+
+   A square holds a stack. The doll on the end of it is the one you can see,
+   and the only one that counts for a row; everything before it is buried and
+   comes back the moment what is on top of it leaves. Sizes are 1, 2 and 3 and
+   a doll may only go on a strictly smaller one, so a stack is at most three
+   deep and always increasing. Nothing below is allowed to assume that, but it
+   is true, and it is why a square never needs more than two buried marks. */
+
+const SIZES = [1, 2, 3];
+const PER_SIZE = 2;                    // of each size, each player
+const CROSS = 0, RING = 1;
+const SIDE = ["Cross", "Ring"];
+
+const LINES = [
+  [0, 1, 2], [3, 4, 5], [6, 7, 8],
+  [0, 3, 6], [1, 4, 7], [2, 5, 8],
+  [0, 4, 8], [2, 4, 6],
+];
+
+const STEP = 1 / 60;
+const SLIDE = 0.2;                     // seconds a doll takes to cross the board
+const THINK = 0.32;                    // and the pause before the page answers
+
+const topOf = (st, c) => {
+  const s = st.board[c];
+  return s.length ? s[s.length - 1] : null;
+};
+
+/* Empty, or something smaller than what you are holding. Anybody's: burying
+   your own doll is legal and is sometimes the only move that does not lose. */
+const canDrop = (st, c, size) => {
+  const t = topOf(st, c);
+  return !t || t.s < size;
+};
+
+function legalMoves(st, p) {
+  const out = [];
+  for (const s of SIZES) {
+    if (!st.reserve[p][s - 1]) continue;
+    for (let c = 0; c < 9; c++) if (canDrop(st, c, s)) out.push({ from: -1, to: c, s });
+  }
+  for (let a = 0; a < 9; a++) {
+    const t = topOf(st, a);
+    if (!t || t.p !== p) continue;
+    /* Lifting `a` cannot change whether `a` itself is a legal target, because
+       a move to where you already are is not a move. Every other square is
+       judged as the board stands. */
+    for (let b = 0; b < 9; b++) if (b !== a && canDrop(st, b, t.s)) out.push({ from: a, to: b, s: t.s });
+  }
+  return out;
+}
+
+function applyMove(st, mv, p) {
+  const undo = { mv, p };
+  if (mv.from === -1) {
+    st.reserve[p][mv.s - 1]--;
+    st.board[mv.to].push({ p, s: mv.s });
+  } else {
+    st.board[mv.to].push(st.board[mv.from].pop());
+  }
+  return undo;
+}
+
+function undoMove(st, undo) {
+  const { mv, p } = undo;
+  const piece = st.board[mv.to].pop();
+  if (mv.from === -1) st.reserve[p][mv.s - 1]++;
+  else st.board[mv.from].push(piece);
+}
+
+/* Every line a side can see from the tops. */
+function linesFor(st, p) {
+  const out = [];
+  for (const L of LINES) {
+    let all = true;
+    for (const c of L) { const t = topOf(st, c); if (!t || t.p !== p) { all = false; break; } }
+    if (all) out.push(L);
+  }
+  return out;
+}
+
+/* Who has won, given who just moved. The mover is asked first, which settles
+   the one case the rules have to settle out loud: a move that completes your
+   row and uncovers your opponent's at the same time is yours, because yours
+   is the row the move was for. Uncovering theirs and not making one of your
+   own loses, which is the whole game. */
+function verdict(st, mover) {
+  if (linesFor(st, mover).length) return mover;
+  if (linesFor(st, 1 - mover).length) return 1 - mover;
+  return null;
+}
+
+function freshState() {
+  return {
+    board: Array.from({ length: 9 }, () => []),
+    reserve: [SIZES.map(() => PER_SIZE), SIZES.map(() => PER_SIZE)],
+    turn: CROSS,
+  };
+}
+
+const cloneRules = (st) => ({
+  board: st.board.map((s) => s.map((d) => ({ p: d.p, s: d.s }))),
+  reserve: [st.reserve[0].slice(), st.reserve[1].slice()],
+  turn: st.turn,
+});
+
+/* ========================================================== the opponent ===
+
+   Negamax with alpha-beta over the same legalMoves and applyMove the page
+   itself uses, so the search cannot disagree with the rules. Depth and a node
+   budget are what the three strengths are; there is no second, dumber set of
+   rules for the gentle one. */
+
+const LINEW = [0, 1, 7, 0];            // what a line with n of your tops is worth
+let nodes = 0, budget = 0;
+
+function evaluate(st, me) {
+  let sc = 0;
+  for (const L of LINES) {
+    let a = 0, b = 0;
+    for (const c of L) {
+      const t = topOf(st, c);
+      if (!t) continue;
+      if (t.p === me) a++; else b++;
+    }
+    if (!b) sc += LINEW[a];
+    if (!a) sc -= LINEW[b];
+  }
+  /* A doll of theirs under one of yours is a doll they have to dig out. */
+  for (let c = 0; c < 9; c++) {
+    const stack = st.board[c];
+    for (let i = 0; i < stack.length - 1; i++) sc += stack[i].p === me ? -3 : 3;
+  }
+  /* A big one still on the shelf is a move you have not spent. */
+  for (let i = 0; i < 3; i++) {
+    sc += (st.reserve[me][i] - st.reserve[1 - me][i]) * (i === 2 ? 1.5 : 0.4);
+  }
+  return sc;
+}
+
+/* Biggest first and the middle first, which is most of what ordering buys. */
+const orderKey = (st, mv) => (mv.to === 4 ? 3 : 0) + mv.s + (topOf(st, mv.to) ? 2 : 0);
+const ordered = (st, moves) =>
+  moves.map((m) => [orderKey(st, m), m]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+
+function search(st, p, depth, alpha, beta, ply) {
+  const moves = legalMoves(st, p);
+  if (!moves.length) return 0;         // cannot happen: a shelf is never empty
+  let best = -Infinity;
+  for (const mv of ordered(st, moves)) {
+    nodes++;
+    const u = applyMove(st, mv, p);
+    const w = verdict(st, p);
+    let v;
+    if (w !== null) v = w === p ? 900 - ply : ply - 900;
+    else if (depth <= 1 || nodes > budget) v = evaluate(st, p);
+    else v = -search(st, 1 - p, depth - 1, -beta, -alpha, ply + 1);
+    undoMove(st, u);
+    if (v > best) best = v;
+    if (best > alpha) alpha = best;
+    if (alpha >= beta) break;
+  }
+  return best;
+}
+
+const DEPTH = [1, 3, 8];
+const NODES = [600, 24000, 160000];
+
+/* One seeded generator, for one job: picking between moves the search thinks
+   are worth exactly the same. Without it the page always takes the first in
+   the list and plays the identical game from the identical position. */
+let seed = 0;
+function rnd() {
+  seed ^= seed << 13; seed >>>= 0;
+  seed ^= seed >> 17;
+  seed ^= seed << 5;  seed >>>= 0;
+  return seed / 4294967296;
+}
+
+function chooseMove(st, p, skill) {
+  const moves = legalMoves(st, p);
+  if (!moves.length) return null;
+  budget = NODES[skill];
+  nodes = 0;
+  let best = [moves[0]], bestScore = -Infinity;
+  for (let d = 1; d <= DEPTH[skill]; d++) {
+    let localBest = [], localScore = -Infinity;
+    const spent = nodes;
+    for (const mv of ordered(st, moves)) {
+      nodes++;
+      const u = applyMove(st, mv, p);
+      const w = verdict(st, p);
+      let v;
+      if (w !== null) v = w === p ? 900 : -900;
+      else if (d <= 1) v = evaluate(st, p);
+      /* A full window at the root, where every other node gets a narrow one.
+         Alpha-beta is free to return a bound rather than a score once it can
+         prove a move is no better than the best so far, and a bound that
+         happens to land on the best score would join the tie-break as an
+         equal when it is not one. The root is the only place that difference
+         is visible, and it is cheap enough to pay for there. */
+      else v = -search(st, 1 - p, d - 1, -Infinity, Infinity, 1);
+      undoMove(st, u);
+      if (v > localScore) { localScore = v; localBest = [mv]; }
+      else if (v === localScore) localBest.push(mv);
+    }
+    /* An iteration that ran out of budget part way through is not a worse
+       answer than the one before it, it is a mixture of two depths: every
+       node after the budget went returns a static score, so the moves
+       searched late are judged on a different scale from the ones searched
+       early. Keeping it would make the deepest search the least reliable,
+       and it did — depth 1 beat this three games in eight until the half
+       iteration was thrown away instead of kept. */
+    const aborted = nodes > budget && d > 1;
+    if (!aborted) { best = localBest; bestScore = localScore; }
+    if (aborted || nodes > budget || bestScore >= 900) break;
+    void spent;
+  }
+  return best[Math.floor(rnd() * best.length) % best.length];
+}
+
+/* ================================================================ the page ===
+
+   S is the rules state above plus everything that is only true on screen:
+   what is in the hand, where the keyboard pointer is, what is sliding. The
+   search never sees any of it. */
+
+const el = (id) => document.getElementById(id);
+const cv = el("cv"), ctx = cv.getContext("2d");
+const banner = el("banner"), bHead = el("bHead"), bWhy = el("bWhy");
+const sayEl = el("say"), tallyEl = el("tally"), undoBtn = el("undo");
+
+let S = null;
+let INK = {};
+let U = 110, PAD = 10, TRAY = 86, GAP = 20, BY = 0;
+let dirty = true, last = null, acc = 0;
+
+const keep = (k, v) => { try { localStorage.setItem("matryoshka." + k, v); } catch { /* private window */ } };
+const recall = (k, d) => {
+  try { const v = localStorage.getItem("matryoshka." + k); return v === null ? d : v; }
+  catch { return d; }
+};
+
+function readTheme() {
+  const cs = getComputedStyle(document.body);
+  const pick = (n, f) => (cs.getPropertyValue(n) || "").trim() || f;
+  INK = {
+    bg: pick("--bg", "#000000"),
+    raised: pick("--raised", "#0f0f0f"),
+    sunken: pick("--sunken", "#080808"),
+    line: pick("--line", "#2a2a2a"),
+    soft: pick("--line-soft", "#1a1a1a"),
+    faint: pick("--text-faint", "#616161"),
+    dim: pick("--text-dim", "#949494"),
+    text: pick("--text", "#f0f0f0"),
+    neon: pick("--neon", "#fafafa"),
+    deep: pick("--neon-deep", "#9e9e9e"),
+  };
+}
+
+/* --------------------------------------------------------------- layout -- */
+
+/* Sized to the window as well as to the column, because the shelves sit above
+   and below the board and a board that fills the width puts your own shelf
+   under the fold. 4.92 is the height in units: three rows, two shelves at
+   0.78 and two gaps at 0.18. */
+function fit() {
+  const availW = Math.min(el("board").parentElement.clientWidth || 420,
+                          window.innerWidth - 24);
+  const availH = Math.max(320, window.innerHeight * 0.76);
+  U = Math.max(56, Math.floor(Math.min(132, (availW - PAD * 2) / 3, (availH - PAD * 2) / 4.92)));
+  TRAY = Math.round(U * 0.78);
+  GAP = Math.round(U * 0.18);
+  BY = PAD + TRAY + GAP;
+  const w = U * 3 + PAD * 2;
+  const h = PAD * 2 + TRAY * 2 + GAP * 2 + U * 3;
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  cv.style.width = w + "px";
+  cv.style.height = h + "px";
+  cv.width = Math.round(w * dpr);
+  cv.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+const cellX = (c) => PAD + (c % 3) * U + U / 2;
+const cellY = (c) => BY + Math.floor(c / 3) * U + U / 2;
+const shelfY = (p) => (p === CROSS ? PAD + TRAY * 2 + GAP * 2 + U * 3 - TRAY / 2 : PAD + TRAY / 2);
+const shelfX = (i) => PAD + i * U + U / 2;
+const radius = (s) => U * [0.155, 0.235, 0.325][s - 1];
+
+/* Where a pointer landed: a board square, a shelf slot, or nothing. */
+function hit(x, y) {
+  if (y >= BY && y < BY + U * 3 && x >= PAD && x < PAD + U * 3) {
+    return { kind: "cell", i: Math.floor((y - BY) / U) * 3 + Math.floor((x - PAD) / U) };
+  }
+  for (const p of [CROSS, RING]) {
+    const cy = shelfY(p);
+    if (y >= cy - TRAY / 2 && y <= cy + TRAY / 2 && x >= PAD && x < PAD + U * 3) {
+      return { kind: "shelf", p, i: Math.floor((x - PAD) / U) };
+    }
+  }
+  return null;
+}
+
+/* ---------------------------------------------------------------- shapes -- */
+
+/* A doll: a flat base, a waist pulled in, a dome for a head. Drawn from its
+   own centre so the same path does for a shelf, a square and mid-slide. */
+function dollPath(x, y, r) {
+  const h = r * 2.15, bot = y + h / 2, topY = y - h / 2;
+  const headR = r * 0.54, headY = topY + headR, waistY = y - h * 0.04;
+  ctx.beginPath();
+  ctx.moveTo(x - r * 0.6, bot);
+  ctx.quadraticCurveTo(x - r, bot, x - r, bot - r * 0.5);
+  ctx.quadraticCurveTo(x - r, waistY, x - headR, headY);
+  ctx.arc(x, headY, headR, Math.PI, 0, false);
+  ctx.quadraticCurveTo(x + r, waistY, x + r, bot - r * 0.5);
+  ctx.quadraticCurveTo(x + r, bot, x + r * 0.6, bot);
+  ctx.closePath();
+}
+
+/* The two sides, told apart twice over: Cross is a solid doll carrying a
+   cross cut out of it, Ring is a hollow doll carrying a ring. Fill against
+   outline would do it on its own and so would the mark; neither is a colour,
+   which is why this page can keep the theme's single hue. */
+function drawDoll(x, y, s, p, opts = {}) {
+  const r = radius(s) * (opts.scale || 1);
+  const faded = opts.faded;
+  ctx.save();
+  if (opts.glow) { ctx.shadowColor = INK.neon; ctx.shadowBlur = 16; }
+  ctx.globalAlpha = faded ? 0.3 : 1;
+  dollPath(x, y, r);
+  if (p === CROSS) {
+    ctx.fillStyle = opts.lit ? INK.neon : INK.text;
+    ctx.fill();
+  } else {
+    ctx.fillStyle = INK.raised;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.6, r * 0.11);
+    ctx.strokeStyle = opts.lit ? INK.neon : INK.text;
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+  const my = y + r * 0.42, m = r * 0.34;
+  ctx.lineWidth = Math.max(1.6, r * 0.13);
+  ctx.lineCap = "round";
+  if (p === CROSS) {
+    ctx.strokeStyle = INK.bg;
+    ctx.beginPath();
+    ctx.moveTo(x - m, my - m); ctx.lineTo(x + m, my + m);
+    ctx.moveTo(x + m, my - m); ctx.lineTo(x - m, my + m);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = opts.lit ? INK.neon : INK.text;
+    ctx.beginPath();
+    ctx.arc(x, my, m, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/* The mark on its own, small, for the buried. */
+function drawMark(x, y, r, p) {
+  ctx.save();
+  ctx.strokeStyle = INK.dim;
+  ctx.lineWidth = 1.4;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  if (p === CROSS) {
+    ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r);
+    ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
+  } else {
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+/* ----------------------------------------------------------------- paint -- */
+
+function draw() {
+  const w = U * 3 + PAD * 2, h = PAD * 2 + TRAY * 2 + GAP * 2 + U * 3;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = INK.bg;
+  ctx.fillRect(0, 0, w, h);
+
+  const youMove = S.turn;
+  const targets = S.hand ? legalTargets() : null;
+
+  // Shelves, the one whose turn it is picked out by a line under it.
+  for (const p of [CROSS, RING]) {
+    const cy = shelfY(p);
+    ctx.fillStyle = INK.sunken;
+    ctx.fillRect(PAD, cy - TRAY / 2, U * 3, TRAY);
+    ctx.strokeStyle = (!S.over && p === youMove) ? INK.deep : INK.soft;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(PAD + 0.5, cy - TRAY / 2 + 0.5, U * 3 - 1, TRAY - 1);
+    for (let i = 0; i < 3; i++) {
+      const n = S.reserve[p][i];
+      const held = S.hand && S.hand.from === -1 && S.hand.p === p && S.hand.s === i + 1;
+      const shown = n - (held ? 1 : 0);
+      const x = shelfX(i);
+      if (shown > 0) {
+        drawDoll(x, cy - TRAY * 0.06, i + 1, p, { scale: 0.82 });
+        ctx.fillStyle = INK.faint;
+        ctx.font = `500 ${Math.round(U * 0.12)}px var(--mono, monospace)`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillText("×" + shown, x, cy + TRAY / 2 - U * 0.07);
+      } else {
+        ctx.strokeStyle = INK.soft;
+        ctx.setLineDash([3, 3]);
+        dollPath(x, cy - TRAY * 0.06, radius(i + 1) * 0.82);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  }
+
+  // The board.
+  ctx.strokeStyle = INK.line;
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 3; i++) {
+    const o = Math.round(PAD + i * U) + 0.5;
+    ctx.beginPath(); ctx.moveTo(o, BY); ctx.lineTo(o, BY + U * 3); ctx.stroke();
+    const q = Math.round(BY + i * U) + 0.5;
+    ctx.beginPath(); ctx.moveTo(PAD, q); ctx.lineTo(PAD + U * 3, q); ctx.stroke();
+  }
+
+  for (let c = 0; c < 9; c++) {
+    const stack = S.board[c];
+    const lifted = S.hand && S.hand.from === c;
+    const vis = lifted ? stack.length - 1 : stack.length;
+
+    if (targets && targets.has(c)) {
+      ctx.save();
+      ctx.strokeStyle = INK.neon;
+      ctx.globalAlpha = 0.55;
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 2;
+      ctx.strokeRect(PAD + (c % 3) * U + 5.5, BY + Math.floor(c / 3) * U + 5.5, U - 11, U - 11);
+      ctx.restore();
+    }
+
+    for (let i = 0; i < vis - 1; i++) {
+      drawMark(PAD + (c % 3) * U + U * 0.13 + i * U * 0.14,
+               BY + Math.floor(c / 3) * U + U * 0.87, U * 0.045, stack[i].p);
+    }
+    if (vis > 0) {
+      const d = stack[vis - 1];
+      const anim = S.anim && S.anim.cell === c;
+      const x = anim ? S.anim.x0 + (cellX(c) - S.anim.x0) * ease(S.anim.t / SLIDE) : cellX(c);
+      const y = anim ? S.anim.y0 + (cellY(c) - S.anim.y0) * ease(S.anim.t / SLIDE) : cellY(c);
+      const win = S.over && S.over.line && S.over.line.includes(c);
+      drawDoll(x, y, d.s, d.p, { glow: anim || win, lit: win });
+    }
+  }
+
+  // The winning row, drawn through the middles.
+  if (S.over && S.over.line) {
+    const L = S.over.line;
+    ctx.save();
+    ctx.strokeStyle = INK.neon;
+    ctx.shadowColor = INK.neon;
+    ctx.shadowBlur = 14;
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(cellX(L[0]), cellY(L[0]));
+    ctx.lineTo(cellX(L[2]), cellY(L[2]));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // The keyboard pointer, as brackets so it is never only a colour.
+  if (S.cursorOn && !S.over) {
+    const bx = PAD + (S.cursor % 3) * U, by = BY + Math.floor(S.cursor / 3) * U, k = U * 0.22;
+    ctx.save();
+    ctx.strokeStyle = INK.neon;
+    ctx.lineWidth = 2;
+    for (const [sx, sy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+      const px = sx > 0 ? bx + 4 : bx + U - 4, py = sy > 0 ? by + 4 : by + U - 4;
+      ctx.beginPath();
+      ctx.moveTo(px + sx * k, py); ctx.lineTo(px, py); ctx.lineTo(px, py + sy * k);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Whatever is in the hand, under the pointer.
+  if (S.hand && S.drag) {
+    drawDoll(S.drag.x, S.drag.y, S.hand.s, S.hand.p, { glow: true });
+  } else if (S.hand && S.hand.from === -1) {
+    drawDoll(shelfX(S.hand.s - 1), shelfY(S.hand.p) - TRAY * 0.06, S.hand.s, S.hand.p,
+             { scale: 0.82, glow: true });
+  } else if (S.hand) {
+    drawDoll(cellX(S.hand.from), cellY(S.hand.from), S.hand.s, S.hand.p, { glow: true });
+  }
+}
+
+const ease = (t) => {
+  const u = Math.max(0, Math.min(1, t));
+  return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+};
+
+/* ------------------------------------------------------------ the turn -- */
+
+function legalTargets() {
+  const out = new Set();
+  if (!S.hand) return out;
+  if (S.hand.from === -1) {
+    for (let c = 0; c < 9; c++) if (canDrop(S, c, S.hand.s)) out.add(c);
+  } else {
+    /* The lifted doll is still on its square in the data, so a square is
+       judged against what would be there with it gone. Only its own square
+       is affected, and you may not put it back on itself. */
+    const keepStack = S.board[S.hand.from];
+    const lifted = keepStack.pop();
+    for (let c = 0; c < 9; c++) if (c !== S.hand.from && canDrop(S, c, S.hand.s)) out.add(c);
+    keepStack.push(lifted);
+  }
+  return out;
+}
+
+const human = (p) => S.mode === "two" || p !== S.cpu;
+
+function takeFromShelf(p, i) {
+  if (S.over || p !== S.turn || !human(p) || !S.reserve[p][i]) return false;
+  S.hand = { from: -1, p, s: i + 1 };
+  dirty = true; refresh();
+  return true;
+}
+
+function lift(c) {
+  const t = topOf(S, c);
+  if (S.over || !t || t.p !== S.turn || !human(S.turn)) return false;
+  S.hand = { from: c, p: t.p, s: t.s };
+  dirty = true; refresh();
+  return true;
+}
+
+function cancelHand() {
+  if (!S.hand) return;
+  S.hand = null; S.drag = null;
+  dirty = true; refresh();
+}
+
+function commit(to) {
+  if (!S.hand || !legalTargets().has(to)) return false;
+  const mv = { from: S.hand.from, to, s: S.hand.s };
+  S.hand = null; S.drag = null;
+  play(mv);
+  return true;
+}
+
+function play(mv) {
+  if (S.over) return;
+  const p = S.turn;
+  S.history.push({ st: cloneRules(S), p });
+  const x0 = mv.from === -1 ? shelfX(mv.s - 1) : cellX(mv.from);
+  const y0 = mv.from === -1 ? shelfY(p) - TRAY * 0.06 : cellY(mv.from);
+  applyMove(S, mv, p);
+  S.anim = { cell: mv.to, x0, y0, t: 0 };
+  const w = verdict(S, p);
+  if (w !== null) {
+    S.over = { winner: w, line: linesFor(S, w)[0], byMover: w === p };
+    score(w);
+  } else {
+    S.turn = 1 - p;
+    if (!human(S.turn)) S.think = THINK;
+  }
+  dirty = true; refresh();
+}
+
+function step(dt) {
+  if (S.anim) {
+    S.anim.t += dt;
+    if (S.anim.t >= SLIDE) S.anim = null;
+    dirty = true;
+  }
+  if (!S.over && !S.anim && !human(S.turn)) {
+    S.think -= dt;
+    if (S.think <= 0) {
+      const mv = chooseMove(S, S.turn, S.skill);
+      if (mv) play(mv);
+    }
+  }
+}
+
+function undo() {
+  if (!S.history.length) return;
+  /* Back to the last position it was your turn in, which against the page
+     means taking its answer back with your move rather than leaving you to
+     stare at a board you cannot act on. */
+  do {
+    const h = S.history.pop();
+    S.board = h.st.board; S.reserve = h.st.reserve; S.turn = h.st.turn;
+  } while (S.history.length && !human(S.turn));
+  S.over = null; S.hand = null; S.drag = null; S.anim = null; S.think = 0;
+  banner.hidden = true;
+  dirty = true; refresh();
+}
+
+function score(w) {
+  if (S.mode !== "cpu") return;
+  S.tally[w === S.cpu ? "lost" : "won"]++;
+  keep("tally", JSON.stringify(S.tally));
+}
+
+function newGame() {
+  const base = freshState();
+  const tally = S ? S.tally : JSON.parse(recall("tally", '{"won":0,"lost":0}'));
+  S = Object.assign(base, {
+    mode: S ? S.mode : recall("mode", "cpu"),
+    skill: S ? S.skill : Number(recall("skill", 1)),
+    cpu: RING,
+    hand: null, drag: null, anim: null, over: null,
+    think: 0, cursor: 4, cursorOn: false,
+    history: [], tally,
+  });
+  seed = 0x9e3779b9;
+  banner.hidden = true;
+  dirty = true; refresh();
+}
+
+/* --------------------------------------------------------------- saying -- */
+
+function say(t) { sayEl.textContent = t; }
+
+function describe() {
+  if (S.over) {
+    return `${SIDE[S.over.winner]} has three in a row.`;
+  }
+  const bits = [];
+  for (let c = 0; c < 9; c++) {
+    const t = topOf(S, c);
+    if (!t) continue;
+    const where = ["top left", "top", "top right", "left", "middle", "right",
+                   "bottom left", "bottom", "bottom right"][c];
+    const size = ["small", "middling", "big"][t.s - 1];
+    const under = S.board[c].length - 1;
+    bits.push(`${where}, ${size} ${SIDE[t.p]}${under ? `, ${under} buried` : ""}`);
+  }
+  return `${SIDE[S.turn]} to move. ${bits.length ? bits.join("; ") : "The board is empty"}.`;
+}
+
+function refresh() {
+  undoBtn.disabled = !S.history.length;
+  cv.setAttribute("aria-label", describe());
+  tallyEl.textContent = S.mode === "cpu"
+    ? `You ${S.tally.won} · the page ${S.tally.lost}` : "";
+  el("skillSeg").hidden = S.mode !== "cpu";
+  if (S.over) {
+    say(S.over.winner === S.cpu && S.mode === "cpu"
+      ? "The page has it." : `${SIDE[S.over.winner]} wins.`);
+    return;
+  }
+  if (S.hand) {
+    say(`Holding a ${["small", "middling", "big"][S.hand.s - 1]} one. `
+      + "Set it on a marked square, or press Esc to put it back.");
+    return;
+  }
+  if (!human(S.turn)) { say("The page is thinking."); return; }
+  say(S.mode === "cpu" ? "Your move." : `${SIDE[S.turn]} to move.`);
+}
+
+function finish() {
+  const w = S.over.winner;
+  bHead.textContent = S.mode === "cpu"
+    ? (w === S.cpu ? "The page wins" : "You win")
+    : `${SIDE[w]} wins`;
+  bWhy.textContent = S.over.byMover
+    ? "Three in a row."
+    : "Three in a row — uncovered by the move that was just made.";
+  banner.hidden = false;
+}
+
+/* --------------------------------------------------------------- input -- */
+
+const atEvent = (ev) => {
+  const r = cv.getBoundingClientRect();
+  return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+};
+
+cv.addEventListener("pointerdown", (ev) => {
+  if (S.over) return;
+  ev.preventDefault();
+  cv.setPointerCapture(ev.pointerId);
+  const at = atEvent(ev), h = hit(at.x, at.y);
+  if (!h) { cancelHand(); return; }
+  if (S.hand) {
+    if (h.kind === "cell" && legalTargets().has(h.i)) { commit(h.i); return; }
+    cancelHand();
+    if (h.kind === "cell") lift(h.i);
+    else takeFromShelf(h.p, h.i);
+    return;
+  }
+  if (h.kind === "shelf") { if (takeFromShelf(h.p, h.i)) S.drag = at; }
+  else if (lift(h.i)) S.drag = at;
+  dirty = true;
+});
+
+cv.addEventListener("pointermove", (ev) => {
+  if (!S.hand || !S.drag) return;
+  S.drag = atEvent(ev);
+  dirty = true;
+});
+
+cv.addEventListener("pointerup", (ev) => {
+  if (!S.hand) return;
+  const at = atEvent(ev), h = hit(at.x, at.y);
+  const moved = S.drag && Math.hypot(at.x - S.drag.x, at.y - S.drag.y) >= 0;
+  S.drag = null;
+  /* A press and a release on the same square is a click: the doll stays in
+     the hand so it can be set down with a second click. Anywhere else is a
+     drag and lands where it was let go. */
+  const sameSpot = h && ((h.kind === "cell" && h.i === S.hand.from)
+    || (h.kind === "shelf" && S.hand.from === -1 && h.i === S.hand.s - 1 && h.p === S.hand.p));
+  if (h && h.kind === "cell" && !sameSpot && legalTargets().has(h.i)) commit(h.i);
+  dirty = true;
+  void moved;
+});
+
+window.addEventListener("keydown", (ev) => {
+  const k = ev.key;
+  if (/^[1-9a-zA-Z]$/.test(k) && (ev.metaKey || ev.ctrlKey || ev.altKey)) return;
+  const tag = (ev.target && ev.target.tagName) || "";
+  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+  let used = true;
+  if (k === "ArrowLeft") { S.cursorOn = true; if (S.cursor % 3 > 0) S.cursor--; }
+  else if (k === "ArrowRight") { S.cursorOn = true; if (S.cursor % 3 < 2) S.cursor++; }
+  else if (k === "ArrowUp") { S.cursorOn = true; if (S.cursor > 2) S.cursor -= 3; }
+  else if (k === "ArrowDown") { S.cursorOn = true; if (S.cursor < 6) S.cursor += 3; }
+  else if (k === "1" || k === "2" || k === "3") {
+    S.cursorOn = true;
+    if (S.hand && S.hand.from === -1) cancelHand();
+    takeFromShelf(S.turn, Number(k) - 1);
+  } else if (k === "Enter" || k === " ") {
+    S.cursorOn = true;
+    if (S.hand) { if (!commit(S.cursor)) cancelHand(); }
+    else lift(S.cursor);
+  } else if (k === "Escape") cancelHand();
+  else if (k === "n" || k === "N") newGame();
+  else if (k === "u" || k === "U") undo();
+  else used = false;
+  if (used) { ev.preventDefault(); dirty = true; }
+});
+
+for (const b of el("modeSeg").querySelectorAll("button")) {
+  b.addEventListener("click", () => {
+    S.mode = b.dataset.mode;
+    keep("mode", S.mode);
+    for (const o of el("modeSeg").querySelectorAll("button")) {
+      o.setAttribute("aria-pressed", String(o === b));
+    }
+    newGame();
+  });
+}
+for (const b of el("skillSeg").querySelectorAll("button")) {
+  b.addEventListener("click", () => {
+    S.skill = Number(b.dataset.skill);
+    keep("skill", S.skill);
+    for (const o of el("skillSeg").querySelectorAll("button")) {
+      o.setAttribute("aria-pressed", String(o === b));
+    }
+    newGame();
+  });
+}
+el("again").addEventListener("click", newGame);
+el("bAgain").addEventListener("click", newGame);
+undoBtn.addEventListener("click", undo);
+
+/* ---------------------------------------------------------------- loop -- */
+
+/* A board with nothing sliding on it is a still picture, so it is painted
+   when something changed and left alone the rest of the time. */
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = last === null ? 0 : Math.min(0.1, (now - last) / 1000);
+  last = now;
+  const live = S && !S.over && (S.anim || !human(S.turn));
+  if (live || (S && S.anim)) {
+    acc += dt;
+    let guard = 12;
+    while (acc >= STEP && guard-- > 0) { acc -= STEP; step(STEP); }
+    dirty = true;
+  } else acc = 0;
+  if (dirty) { draw(); dirty = false; }
+  if (S && S.over && banner.hidden && !S.anim) finish();
+}
+
+let sizer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(sizer);
+  sizer = setTimeout(() => { fit(); dirty = true; }, 80);
+});
+
+readTheme();
+newGame();
+for (const b of el("modeSeg").querySelectorAll("button")) {
+  b.setAttribute("aria-pressed", String(b.dataset.mode === S.mode));
+}
+for (const b of el("skillSeg").querySelectorAll("button")) {
+  b.setAttribute("aria-pressed", String(Number(b.dataset.skill) === S.skill));
+}
+fit();
+refresh();
+requestAnimationFrame(frame);
+
+/* What the suite drives. Everything here is the page's own: `step` is the
+   one the loop calls and `chooseMove` is the one the page plays with, run
+   without waiting for a real sixtieth of a second. */
+window.GAME = {
+  get S() { return S; },
+  STEP, SLIDE, THINK, LINES, SIZES, DEPTH,
+  newGame, play, step, draw, refresh, undo, legalMoves, legalTargets,
+  canDrop, applyMove, undoMove, linesFor, verdict, chooseMove, topOf,
+  cellXY: (c) => [cellX(c), cellY(c)],
+  shelfXY: (p, i) => [shelfX(i), shelfY(p)],
+  /* The suite varies this to get a different game out of the same position;
+     the page itself only ever sets it once, at the start of a game. */
+  setSeed(n) { seed = n >>> 0; },
+  setMode(m, skill) {
+    S.mode = m;
+    if (skill != null) S.skill = skill;
+    newGame();
+  },
+  /* Put a position on the board without playing to it, for the cases a suite
+     would otherwise need fifteen legal moves to reach. Takes nine entries,
+     each a list of [player, size] from the bottom up. */
+  setup(cells, turn = CROSS) {
+    newGame();
+    S.reserve = [SIZES.map(() => PER_SIZE), SIZES.map(() => PER_SIZE)];
+    for (let c = 0; c < 9; c++) {
+      S.board[c] = (cells[c] || []).map(([p, s]) => {
+        S.reserve[p][s - 1]--;
+        return { p, s };
+      });
+    }
+    S.turn = turn;
+    S.anim = null; S.think = human(turn) ? 0 : THINK;
+    dirty = true; refresh(); draw();
+  },
+  fast(seconds) {
+    const n = Math.round(seconds / STEP);
+    for (let i = 0; i < n && !S.over; i++) step(STEP);
+    refresh(); draw();
+    return S.over;
+  },
+};
+</script>
+</body>
+</html>

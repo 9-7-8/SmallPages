@@ -15,6 +15,7 @@ a timer.
 | [`approach/`](approach/) | Air traffic. Drag each aircraft a route down to the strip of its own colour, and keep any two of them apart. |
 | [`festoon/`](festoon/) | Hanging lights on long flexes. Gather them so colour spreads from bulb to bulb, under whichever of four rules you pick, without breaking the glass. |
 | [`gridlock/`](gridlock/) | Traffic puzzle. Blobs make cars, blobs eat them, you draw the one-way roads in between. |
+| [`matryoshka/`](matryoshka/) | Noughts and crosses with dolls that nest. A bigger one swallows a smaller one and takes the square; everything buried is still there. Against somebody else or against the page. |
 
 ## To build
 
@@ -72,7 +73,10 @@ Physics and luck. The ones where watching is half of it.
 
 ### Round a table
 
-Pass-and-play, because this repo has no server (see below).
+Pass-and-play, because this repo has no server (see below). `matryoshka` is
+built and is the pattern for the rest of them: a board held in a canvas, a
+turn that is a click rather than a clock, and an opponent that is a search
+over the page's own rules rather than a second set of them.
 
 | Folder | What it is | Notes |
 | --- | --- | --- |
