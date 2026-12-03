@@ -16,6 +16,7 @@ a timer.
 | [`festoon/`](festoon/) | Hanging lights on long flexes. Gather them so colour spreads from bulb to bulb, under whichever of four rules you pick, without breaking the glass. |
 | [`gridlock/`](gridlock/) | Traffic puzzle. Blobs make cars, blobs eat them, you draw the one-way roads in between. |
 | [`matryoshka/`](matryoshka/) | Noughts and crosses with dolls that nest. A bigger one swallows a smaller one and takes the square; everything buried is still there. Against somebody else or against the page. |
+| [`sieve/`](sieve/) | A hidden word and as many goes at it as you allow yourself. Three letters to ten, hard mode, and a number on every game so it can be replayed or passed on. |
 
 ## To build
 

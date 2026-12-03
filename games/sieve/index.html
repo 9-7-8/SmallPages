@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<!-- Sieve, from SmallPages <https://github.com/9-7-8/SmallPages>
+     Copyright (C) 2026 Ixora. SPDX-License-Identifier: GPL-3.0-or-later
+     Free software with no warranty, under the GNU General Public License,
+     version 3 or later: see LICENSE in the repository, or
+     <https://www.gnu.org/licenses/>. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sieve</title>
+<link rel="stylesheet" href="../../theme.css">
+<link rel="icon" type="image/svg+xml" href="../../favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="../../favicon-32.png">
+<link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+<style>
+  /* Layout and sizing, and one exception that is the whole game.
+
+     What a guess tells you is carried in colour, the way it is in every game
+     of this shape, so this page declares three of its own. Every one of them
+     is paired with a fill that says the same thing without it: a letter in
+     the right place is a solid tile with a dot under it, a letter in the word
+     but somewhere else is hatched with a ring under it, and a letter that is
+     not in the word at all is flat and bare. The board can be read with the
+     colours turned off entirely, and there is a switch that does exactly
+     that. The three values live in the script beside the glyphs they go with,
+     not here, so the two cannot drift apart; everything else on the page is
+     the theme's own single hue. */
+
+  body { margin: 0; padding: 2.6rem 1.5rem 5rem; min-height: 100vh; }
+  main { max-width: 760px; margin: 0 auto; }
+
+  h1 { margin-bottom: 0.4rem; }
+  p.lede { margin: 0 0 1.6rem; max-width: 52ch; }
+
+  .bar { display: flex; gap: 0.9rem; flex-wrap: wrap; align-items: flex-end; margin-bottom: 1.2rem; }
+  .bar .field { display: flex; flex-direction: column; gap: 0.3rem; }
+  .bar label { font-size: 0.72rem; color: var(--text-faint); letter-spacing: 0.04em; }
+  .bar input[type="number"] { width: 5.2rem; }
+  .bar .spacer { flex: 1 1 auto; }
+
+  .checks { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.2rem; font-size: 0.8rem; }
+
+  /* ------------------------------------------------------------- board -- */
+
+  .board {
+    display: grid; gap: var(--gap); justify-content: center;
+    margin: 0 auto 1.2rem; --gap: 6px;
+  }
+  .row { display: grid; grid-template-columns: repeat(var(--cols), var(--tile)); gap: var(--gap); }
+
+  .tile {
+    width: var(--tile); height: var(--tile);
+    display: grid; place-items: center; position: relative;
+    border: 1px solid var(--line); background: var(--sunken);
+    font-size: calc(var(--tile) * 0.5); line-height: 1;
+    text-transform: uppercase; color: var(--text);
+    font-weight: 500;
+  }
+  .tile.typed { border-color: var(--text-faint); }
+  .tile .ch { display: block; }
+  .tile .mark {
+    position: absolute; bottom: calc(var(--tile) * 0.06); right: calc(var(--tile) * 0.08);
+    width: calc(var(--tile) * 0.15); height: calc(var(--tile) * 0.15);
+    border-radius: 50%;
+  }
+  .tile[data-state="right"] { background: var(--c-right); border-color: var(--c-right); color: #000; }
+  .tile[data-state="right"] .mark { background: #000; }
+  .tile[data-state="elsewhere"] {
+    border-color: var(--c-near); color: #000;
+    background:
+      repeating-linear-gradient(45deg, var(--c-near) 0 4px, var(--c-near-dark) 4px 8px);
+  }
+  .tile[data-state="elsewhere"] .mark { border: 2px solid #000; }
+  .tile[data-state="gone"] { background: var(--raised); border-color: var(--line-soft); color: var(--text-faint); }
+
+  /* With the colours off the fills are all there is, which is the point of
+     the switch: it is the same board, read the way it has to be readable. */
+  body.plain .tile[data-state="right"] { background: var(--text); border-color: var(--text); }
+  body.plain .tile[data-state="elsewhere"] {
+    border-color: var(--text); color: var(--text);
+    background: repeating-linear-gradient(45deg, transparent 0 4px, hsl(var(--h) var(--s-ink) 30%) 4px 8px);
+  }
+  body.plain .tile[data-state="elsewhere"] .mark { border-color: var(--text); }
+
+  .row.bad { animation: shake 0.3s; }
+  @keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-5px); }
+    75% { transform: translateX(5px); }
+  }
+  @media (prefers-reduced-motion: reduce) { .row.bad { animation: none; } }
+
+  /* ---------------------------------------------------------- keyboard -- */
+
+  .keys { display: grid; gap: 5px; justify-content: center; margin: 1.4rem auto 0; }
+  .keys .krow { display: flex; gap: 5px; justify-content: center; }
+  .keys button {
+    min-width: 2rem; padding: 0.6rem 0.45rem; font-size: 0.74rem;
+    letter-spacing: 0.02em;
+  }
+  .keys button.wide { min-width: 3.6rem; }
+  .keys button[data-state="right"] { background: var(--c-right); border-color: var(--c-right); color: #000; }
+  .keys button[data-state="elsewhere"] {
+    border-color: var(--c-near); color: #000;
+    background: repeating-linear-gradient(45deg, var(--c-near) 0 4px, var(--c-near-dark) 4px 8px);
+  }
+  .keys button[data-state="gone"] { color: var(--text-faint); border-color: var(--line-soft); opacity: 0.55; }
+  body.plain .keys button[data-state="right"] { background: var(--text); border-color: var(--text); }
+  body.plain .keys button[data-state="elsewhere"] {
+    border-color: var(--text); color: var(--text);
+    background: repeating-linear-gradient(45deg, transparent 0 4px, hsl(var(--h) var(--s-ink) 30%) 4px 8px);
+  }
+
+  p.status { text-align: center; min-height: 1.5em; margin: 0.9rem 0 0; }
+  p.status.win { color: var(--neon); text-shadow: var(--text-glow); }
+
+  .after { display: flex; gap: 0.7rem; justify-content: center; margin-top: 1rem; flex-wrap: wrap; }
+  /* [hidden] loses to display:flex unless it is said again, which is the
+     first thing games/MAKING.md warns about and was still worth hitting. */
+  .after[hidden] { display: none; }
+
+  ul.key {
+    list-style: none; padding: 0; margin: 1.6rem auto 0; display: flex;
+    gap: 1.2rem; flex-wrap: wrap; justify-content: center;
+    font-size: 0.74rem; color: var(--text-faint); align-items: center;
+  }
+  ul.key li { display: flex; align-items: center; gap: 0.4rem; }
+  ul.key .swatch {
+    width: 16px; height: 16px; border: 1px solid var(--line); position: relative;
+  }
+  ul.key .swatch.right { background: var(--c-right); border-color: var(--c-right); }
+  ul.key .swatch.elsewhere {
+    border-color: var(--c-near);
+    background: repeating-linear-gradient(45deg, var(--c-near) 0 3px, var(--c-near-dark) 3px 6px);
+  }
+  ul.key .swatch.gone { background: var(--raised); border-color: var(--line-soft); }
+  body.plain ul.key .swatch.right { background: var(--text); border-color: var(--text); }
+  body.plain ul.key .swatch.elsewhere {
+    border-color: var(--text);
+    background: repeating-linear-gradient(45deg, transparent 0 3px, hsl(var(--h) var(--s-ink) 30%) 3px 6px);
+  }
+
+  .notes { margin-top: 2.6rem; display: grid; gap: 1.2rem; }
+  @media (min-width: 760px) { .notes { grid-template-columns: 1fr 1fr; } }
+  .notes h2 { margin-top: 0; }
+
+  @media (max-width: 480px) {
+    body { padding: 1.6rem 0.6rem 3rem; }
+    .keys button { min-width: 1.7rem; padding: 0.55rem 0.2rem; font-size: 0.68rem; }
+    .keys button.wide { min-width: 2.9rem; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <a class="home" href="../index.html">&larr; games</a>
+  <h1>Sieve</h1>
+  <p class="lede">A hidden word, and as many goes at it as you allow yourself. Each guess
+  comes back marked, and what is left is whatever fits all of it at once.</p>
+
+  <div class="bar">
+    <div class="field">
+      <label for="lenIn">Letters</label>
+      <input type="number" id="lenIn" min="3" max="10" step="1" value="5">
+    </div>
+    <div class="field">
+      <label for="triesIn">Chances</label>
+      <input type="number" id="triesIn" min="2" max="12" step="1" value="6">
+    </div>
+    <div class="field">
+      <label for="seedIn">Word number</label>
+      <input type="number" id="seedIn" min="1" step="1" value="1">
+    </div>
+    <div class="spacer"></div>
+    <button type="button" id="newBtn">New word</button>
+  </div>
+
+  <div class="checks">
+    <label><input type="checkbox" id="hardChk"> Hard mode &mdash; every hint has to be used</label>
+    <label><input type="checkbox" id="plainChk"> Fills only, no colour</label>
+  </div>
+
+  <div class="board" id="board" role="group" aria-label="The guesses so far"></div>
+
+  <p class="status" id="say" role="status" aria-live="polite"></p>
+
+  <div class="after" id="after" hidden>
+    <button type="button" id="againBtn">Next word</button>
+    <button type="button" id="copyBtn" class="ghost">Copy the grid</button>
+  </div>
+
+  <div class="keys" id="keys"></div>
+
+  <ul class="key">
+    <li><span class="swatch right"></span> in the word, right place</li>
+    <li><span class="swatch elsewhere"></span> in the word, somewhere else</li>
+    <li><span class="swatch gone"></span> not in the word</li>
+  </ul>
+
+  <div class="notes">
+    <section class="card">
+      <h2>How it goes</h2>
+      <p>Type a word of the right length and press <kbd>Enter</kbd>. Every letter comes back
+      as one of three things: in the word and in the right place, in the word but somewhere
+      else, or not in the word at all. Keep going until you have it or you run out of
+      chances. The letters on the keyboard carry the best thing you have learnt about each
+      one, so you can read what is still open without going back over your own guesses.</p>
+      <p>Everything about the shape of it is yours. Three letters to ten, and as many or as
+      few chances as you like &mdash; it opens on five and six, which is what the game this
+      is modelled on uses. <b>Hard mode</b> makes you use what you have been told: a letter
+      shown in the right place has to stay there, and a letter known to be in the word has to
+      appear somewhere in every guess after it.</p>
+      <p><b>A short word is the hard one</b>, which is the opposite of how it sounds. A
+      solver that keeps every word still consistent with everything it has been told needs
+      about seven goes at three letters and under three at ten: a three-letter guess has
+      almost nothing in it to learn from, and far more words survive whatever it does learn,
+      where a ten-letter word is usually given away by the second guess. Six chances is
+      comfortable at five letters and thin at three, so turn them up if you turn the length
+      down &mdash; those figures came off the test harness playing it, not off a hunch.</p>
+      <p>A word that repeats a letter is where this sort of game is usually wrong, and it is
+      worth knowing what the rule actually is. Each letter of the answer is spent once. If
+      the answer is <em>sheer</em> and you guess <em>geese</em>, the first <em>e</em> comes back as
+      somewhere else, the second as in the right place, and the third as not in the word at
+      all &mdash; not because there is no third <em>e</em> in your guess but because there is
+      no third <em>e</em> in the answer.</p>
+      <p>Every game has a number, which is in the box and in the address bar. The same number
+      is always the same word, so a game can be replayed, or passed to somebody else to try
+      against the same word. <b>New word</b> moves on to the next one.</p>
+    </section>
+    <section class="card">
+      <h2>What it is not</h2>
+      <p>It is not the daily one, and has no streak to keep. There is no clock, no account
+      and nothing stored anywhere but this browser, which holds your settings and a count of
+      what you have solved at each length.</p>
+      <p><b>The word list is not the tournament Scrabble list.</b> Collins and TWL are
+      copyrighted compilations and are not free to redistribute, so what is here is
+      <a href="http://wordlist.aspell.net/">SCOWL</a>, the free lineage of the same family
+      &mdash; its own terms are in <code>WORDS-COPYRIGHT</code> beside the page. It holds
+      86,733 words of three to ten letters, which is enough that a real word is very rarely
+      refused, but it is not everything a Scrabble judge would allow: <em>aahed</em> and
+      <em>zyzzyva</em> are not in it. If a word you know is turned down, that is the list and
+      not a ruling.</p>
+      <p>Guessable and answerable are different lists on purpose. Anything in the 86,733 may
+      be guessed; the hidden word is only ever drawn from the 32,940 that are common enough
+      to be worth guessing at and are spelt the same wherever English is spoken. So
+      <em>colour</em> and <em>color</em> are both accepted and neither is ever the answer, and
+      the same goes for words of sexual violence and the strongest profanity, which stay
+      legal guesses and are never set as the puzzle.</p>
+      <p>There is no loop running here and nothing moves by itself, so there is nothing to
+      pause and no frame rate to keep: a board nobody is typing at is a still page. The word
+      is drawn by one seeded generator from the number in the box, so there is no randomness
+      anywhere that cannot be replayed.</p>
+    </section>
+  </div>
+</main>
+<script src="words.js"></script>
+<script>
+"use strict";
+
+/* The three things a letter can come back as. The colour and the fill that
+   says the same thing without it live together here, which is the only way
+   to be sure the two never drift apart: nothing below reads one without the
+   other, and the stylesheet is handed the colours from this object rather
+   than holding its own copy. */
+const STATES = {
+  right:     { colour: "#5aa05f", dark: "#48834c", glyph: "■", said: "right place" },
+  elsewhere: { colour: "#c2a23c", dark: "#9e8430", glyph: "▨", said: "wrong place" },
+  gone:      { colour: null,      dark: null,      glyph: "□", said: "not in the word" },
+};
+document.documentElement.style.setProperty("--c-right", STATES.right.colour);
+document.documentElement.style.setProperty("--c-near", STATES.elsewhere.colour);
+document.documentElement.style.setProperty("--c-near-dark", STATES.elsewhere.dark);
+
+const MIN_LEN = 3, MAX_LEN = 10;
+const el = (id) => document.getElementById(id);
+const boardEl = el("board"), keysEl = el("keys"), sayEl = el("say"), afterEl = el("after");
+
+const keep = (k, v) => { try { localStorage.setItem("sieve." + k, v); } catch { /* private window */ } };
+const recall = (k, d) => {
+  try { const v = localStorage.getItem("sieve." + k); return v === null ? d : v; }
+  catch { return d; }
+};
+
+/* ============================================================ the words ===
+
+   Each length is one sorted string with every word of that length written
+   end to end, so a word is found by binary search over fixed slices and the
+   file carries no delimiter per word. PICKS is a bit per word in the same
+   order saying whether it may be the hidden one. */
+
+const WORDS = window.SIEVE_WORDS || {};
+const PICKS = window.SIEVE_PICKS || {};
+const pickCache = {};
+
+const countOf = (n) => (WORDS[n] ? WORDS[n].length / n : 0);
+const wordAt = (n, i) => WORDS[n].substr(i * n, n);
+
+function indexOfWord(w) {
+  const n = w.length, s = WORDS[n];
+  if (!s) return -1;
+  let lo = 0, hi = s.length / n - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1, got = s.substr(mid * n, n);
+    if (got === w) return mid;
+    if (got < w) lo = mid + 1; else hi = mid - 1;
+  }
+  return -1;
+}
+const isWord = (w) => indexOfWord(w) >= 0;
+
+/* Which words of this length may be the answer, worked out once per length
+   from the bitmap and then kept. */
+function pickable(n) {
+  if (pickCache[n]) return pickCache[n];
+  const out = [];
+  if (!PICKS[n]) return (pickCache[n] = out);
+  const bits = atob(PICKS[n]);
+  for (let i = 0, c = countOf(n); i < c; i++) {
+    if (bits.charCodeAt(i >> 3) & (1 << (i & 7))) out.push(i);
+  }
+  return (pickCache[n] = out);
+}
+
+/* One seeded generator, and the only thing it is ever asked for is which
+   word. The number it is seeded with is in a box on the page and in the
+   address bar, so every game here can be replayed or handed on. */
+function wordFor(seed, n) {
+  const list = pickable(n);
+  if (!list.length) return null;
+  let x = (seed * 2654435761 + n * 40503) >>> 0;
+  for (let i = 0; i < 6; i++) {
+    x ^= x << 13; x >>>= 0;
+    x ^= x >> 17;
+    x ^= x << 5;  x >>>= 0;
+  }
+  return wordAt(n, list[x % list.length]);
+}
+
+/* ============================================================ the rules ===
+
+   Each letter of the answer is spent once, which is the whole of the
+   duplicate-letter question and the thing this sort of game is usually
+   wrong about. Exact matches are taken first and take their letter with
+   them; only what is left over can mark anything as elsewhere. */
+function mark(guess, answer) {
+  const n = answer.length;
+  const out = new Array(n).fill("gone");
+  const spare = {};
+  for (let i = 0; i < n; i++) {
+    if (guess[i] === answer[i]) out[i] = "right";
+    else spare[answer[i]] = (spare[answer[i]] || 0) + 1;
+  }
+  for (let i = 0; i < n; i++) {
+    if (out[i] !== "gone") continue;
+    const c = guess[i];
+    if (spare[c] > 0) { out[i] = "elsewhere"; spare[c]--; }
+  }
+  return out;
+}
+
+/* Hard mode: everything already shown has to be used. A letter pinned to a
+   place stays there, and a letter known to be in the word appears somewhere
+   — at least as many times as it has been shown to be in it. */
+function hardFault(guess, rows) {
+  const pinned = [], need = {};
+  for (const r of rows) {
+    const seen = {};
+    for (let i = 0; i < r.word.length; i++) {
+      if (r.marks[i] === "right") { pinned[i] = r.word[i]; seen[r.word[i]] = (seen[r.word[i]] || 0) + 1; }
+      else if (r.marks[i] === "elsewhere") seen[r.word[i]] = (seen[r.word[i]] || 0) + 1;
+    }
+    for (const c of Object.keys(seen)) need[c] = Math.max(need[c] || 0, seen[c]);
+  }
+  for (let i = 0; i < pinned.length; i++) {
+    if (pinned[i] && guess[i] !== pinned[i]) {
+      return `Letter ${i + 1} has to be ${pinned[i].toUpperCase()}.`;
+    }
+  }
+  const have = {};
+  for (const c of guess) have[c] = (have[c] || 0) + 1;
+  for (const c of Object.keys(need)) {
+    if ((have[c] || 0) < need[c]) {
+      return need[c] > 1
+        ? `Your guess needs ${need[c]} of the letter ${c.toUpperCase()}.`
+        : `Your guess has to use ${c.toUpperCase()}.`;
+    }
+  }
+  return null;
+}
+
+/* ============================================================= the game === */
+
+let S = null;
+
+function newGame(opts = {}) {
+  const len = clamp(opts.len != null ? opts.len : Number(el("lenIn").value), MIN_LEN, MAX_LEN);
+  const tries = clamp(opts.tries != null ? opts.tries : Number(el("triesIn").value), 2, 12);
+  const seed = Math.max(1, Math.floor(opts.seed != null ? opts.seed : Number(el("seedIn").value) || 1));
+  S = {
+    len, tries, seed,
+    hard: opts.hard != null ? !!opts.hard : el("hardChk").checked,
+    answer: opts.answer || wordFor(seed, len),
+    rows: [], typed: "", over: null, letters: {},
+  };
+  el("lenIn").value = len;
+  el("triesIn").value = tries;
+  el("seedIn").value = seed;
+  keep("len", len); keep("tries", tries); keep("seed", seed);
+  const url = new URL(location.href);
+  url.searchParams.set("w", seed);
+  url.searchParams.set("len", len);
+  url.searchParams.set("tries", tries);
+  try { history.replaceState(null, "", url); } catch { /* file:// says no */ }
+  afterEl.hidden = true;
+  build();
+  say(`${len} letters, ${tries} ${tries === 1 ? "chance" : "chances"}. Word ${seed}.`);
+  return S;
+}
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v) || 0)));
+
+function build() {
+  boardEl.textContent = "";
+  /* Sized so the widest board still fits the narrowest phone: ten tiles and
+     nine gaps inside whatever the column is, and never bigger than 62px. */
+  const avail = Math.min(boardEl.parentElement.clientWidth || 360, window.innerWidth - 24);
+  const tile = Math.max(26, Math.min(62, Math.floor((avail - (S.len - 1) * 6) / S.len)));
+  boardEl.style.setProperty("--tile", tile + "px");
+  boardEl.style.setProperty("--cols", S.len);
+  for (let r = 0; r < S.tries; r++) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.style.setProperty("--cols", S.len);
+    for (let c = 0; c < S.len; c++) {
+      const t = document.createElement("div");
+      t.className = "tile";
+      t.style.transitionDelay = (c * 55) + "ms";
+      /* The letter and the marker are separate children on purpose: the
+         marker is the channel that says the same thing as the colour, and
+         rewriting the letter must never be able to take it with it. */
+      const ch = document.createElement("span");
+      ch.className = "ch";
+      const m = document.createElement("span");
+      m.className = "mark";
+      t.append(ch, m);
+      row.appendChild(t);
+    }
+    boardEl.appendChild(row);
+  }
+  paint();
+  buildKeys();
+}
+
+function paint() {
+  const rows = boardEl.children;
+  for (let r = 0; r < S.tries; r++) {
+    const done = S.rows[r];
+    const typing = !done && r === S.rows.length && !S.over;
+    for (let c = 0; c < S.len; c++) {
+      const t = rows[r].children[c];
+      const ch = done ? done.word[c] : (typing ? S.typed[c] : "");
+      t.querySelector(".ch").textContent = ch || "";
+      t.classList.toggle("typed", !!(typing && ch));
+      if (done) t.setAttribute("data-state", done.marks[c]);
+      else t.removeAttribute("data-state");
+      t.setAttribute("aria-label", done
+        ? `${done.word[c].toUpperCase()}, ${STATES[done.marks[c]].said}`
+        : (ch ? ch.toUpperCase() : "Blank"));
+    }
+  }
+  boardEl.setAttribute("aria-label", S.rows.length
+    ? `${S.rows.length} of ${S.tries} guesses used. `
+      + S.rows.map((r, i) => `Row ${i + 1}: `
+        + r.word.split("").map((ch, j) => `${ch.toUpperCase()} ${STATES[r.marks[j]].said}`).join(", ")).join(". ")
+    : `No guesses yet, ${S.tries} to come, ${S.len} letters each.`);
+}
+
+const ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+
+function buildKeys() {
+  keysEl.textContent = "";
+  ROWS.forEach((line, i) => {
+    const row = document.createElement("div");
+    row.className = "krow";
+    if (i === 2) row.appendChild(keyButton("enter", "Enter", true));
+    for (const c of line) row.appendChild(keyButton(c, c));
+    if (i === 2) row.appendChild(keyButton("back", "⌫", true));
+    keysEl.appendChild(row);
+  });
+  paintKeys();
+}
+
+function keyButton(id, label, wide) {
+  const b = document.createElement("button");
+  b.type = "button";
+  /* Upper case in the document rather than only in the stylesheet: it is
+     what the key says, so it is what a reader that cannot see the styling
+     should be told it says. */
+  b.textContent = label.length === 1 ? label.toUpperCase() : label;
+  b.dataset.key = id;
+  if (wide) b.className = "wide";
+  b.addEventListener("click", () => {
+    if (id === "enter") submit();
+    else if (id === "back") rub();
+    else type(id);
+  });
+  return b;
+}
+
+function paintKeys() {
+  for (const b of keysEl.querySelectorAll("button")) {
+    const st = S.letters[b.dataset.key];
+    if (st) {
+      b.setAttribute("data-state", st);
+      b.setAttribute("aria-label", `${b.dataset.key.toUpperCase()}, ${STATES[st].said}`);
+    } else {
+      b.removeAttribute("data-state");
+      b.removeAttribute("aria-label");
+    }
+  }
+}
+
+const RANK = { gone: 0, elsewhere: 1, right: 2 };
+
+function type(c) {
+  if (S.over || S.typed.length >= S.len) return;
+  S.typed += c;
+  paint();
+}
+
+function rub() {
+  if (S.over) return;
+  S.typed = S.typed.slice(0, -1);
+  paint();
+}
+
+function say(t, win) {
+  sayEl.textContent = t;
+  sayEl.classList.toggle("win", !!win);
+}
+
+function reject(why) {
+  say(why);
+  const row = boardEl.children[S.rows.length];
+  if (!row) return;
+  row.classList.remove("bad");
+  void row.offsetWidth;
+  row.classList.add("bad");
+}
+
+function submit() {
+  if (S.over) return null;
+  const g = S.typed.toLowerCase();
+  if (g.length !== S.len) { reject(`${S.len} letters, not ${g.length}.`); return null; }
+  if (!isWord(g)) { reject(`${g.toUpperCase()} is not in the list.`); return null; }
+  if (S.hard) {
+    const fault = hardFault(g, S.rows);
+    if (fault) { reject(fault); return null; }
+  }
+  const marks = mark(g, S.answer);
+  S.rows.push({ word: g, marks });
+  S.typed = "";
+  for (let i = 0; i < S.len; i++) {
+    const c = g[i], was = S.letters[c];
+    if (!was || RANK[marks[i]] > RANK[was]) S.letters[c] = marks[i];
+  }
+  if (g === S.answer) finish(true);
+  else if (S.rows.length >= S.tries) finish(false);
+  else say(`${S.tries - S.rows.length} ${S.tries - S.rows.length === 1 ? "chance" : "chances"} left.`);
+  paint(); paintKeys();
+  return marks;
+}
+
+function finish(won) {
+  S.over = { won };
+  afterEl.hidden = false;
+  if (won) {
+    const n = S.rows.length;
+    say(`Got it in ${n} ${n === 1 ? "go" : "goes"}.`, true);
+    const key = "won" + S.len;
+    keep(key, Number(recall(key, 0)) + 1);
+  } else {
+    say(`Out of chances. It was ${S.answer.toUpperCase()}.`);
+  }
+}
+
+/* The grid as characters, which is the one thing worth copying out: the
+   glyphs are the same ones the fills stand for, so it reads the same for
+   somebody who cannot see the colours. */
+function gridText() {
+  const head = `Sieve ${S.seed} · ${S.len} letters · `
+    + (S.over && S.over.won ? `${S.rows.length}/${S.tries}` : `X/${S.tries}`)
+    + (S.hard ? " · hard" : "");
+  return head + "\n" + S.rows.map((r) => r.marks.map((m) => STATES[m].glyph).join("")).join("\n");
+}
+
+/* --------------------------------------------------------------- input -- */
+
+window.addEventListener("keydown", (ev) => {
+  /* Only the boxes you type into get to keep a letter. A checkbox does
+     nothing with one, and swallowing it meant that ticking the colour
+     switch and then typing put the letters nowhere until you remembered to
+     click the board again. Space is left alone everywhere, because that is
+     how a checkbox is toggled. */
+  const t = ev.target || {};
+  const tag = t.tagName || "";
+  const typeable = tag === "TEXTAREA" || tag === "SELECT"
+    || (tag === "INPUT" && !/^(checkbox|radio|button|submit)$/i.test(t.type || "text"));
+  if (typeable || (tag === "INPUT" && ev.key === " ")) return;
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (ev.key === "Enter") { submit(); ev.preventDefault(); }
+  else if (ev.key === "Backspace") { rub(); ev.preventDefault(); }
+  else if (/^[a-zA-Z]$/.test(ev.key)) { type(ev.key.toLowerCase()); ev.preventDefault(); }
+});
+
+for (const id of ["lenIn", "triesIn", "seedIn"]) {
+  el(id).addEventListener("change", () => newGame());
+}
+el("hardChk").addEventListener("change", () => {
+  keep("hard", el("hardChk").checked ? "1" : "");
+  S.hard = el("hardChk").checked;
+  say(S.hard ? "Hard mode on: every hint has to be used." : "Hard mode off.");
+});
+el("plainChk").addEventListener("change", () => {
+  document.body.classList.toggle("plain", el("plainChk").checked);
+  keep("plain", el("plainChk").checked ? "1" : "");
+});
+el("newBtn").addEventListener("click", () => newGame({ seed: S.seed + 1 }));
+el("againBtn").addEventListener("click", () => newGame({ seed: S.seed + 1 }));
+el("copyBtn").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(gridText()); say("Copied."); }
+  catch { say("This browser would not let the page use the clipboard."); }
+});
+
+let sizer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(sizer);
+  sizer = setTimeout(() => { if (S) { build(); paint(); } }, 90);
+});
+
+/* ---------------------------------------------------------------- start -- */
+
+const here = new URLSearchParams(location.search);
+el("lenIn").value = clamp(here.get("len") || recall("len", 5), MIN_LEN, MAX_LEN);
+el("triesIn").value = clamp(here.get("tries") || recall("tries", 6), 2, 12);
+el("seedIn").value = Math.max(1, Math.floor(Number(here.get("w") || recall("seed", 1)) || 1));
+el("hardChk").checked = recall("hard", "") === "1";
+el("plainChk").checked = recall("plain", "") === "1";
+document.body.classList.toggle("plain", el("plainChk").checked);
+newGame();
+
+/* What the suite drives. The rules it calls are the rules the page plays by,
+   not a second copy of them: `submit` is what the Enter key runs. */
+window.GAME = {
+  get S() { return S; },
+  STATES, MIN_LEN, MAX_LEN,
+  newGame, submit, type, rub, mark, hardFault, isWord, indexOfWord, wordFor,
+  pickable, countOf, wordAt, gridText, paint,
+  /* Type a whole word in, the way the keys do it one letter at a time. */
+  enter(w) { for (const c of w.toLowerCase()) type(c); return submit(); },
+  total: () => Object.keys(WORDS).reduce((n, k) => n + countOf(k), 0),
+  answers: () => Object.keys(WORDS).reduce((n, k) => n + pickable(k).length, 0),
+};
+</script>
+</body>
+</html>

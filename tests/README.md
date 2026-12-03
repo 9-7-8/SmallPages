@@ -484,6 +484,26 @@ Suites are named for the page they exercise. The ones worth knowing about:
   there is no draw in this game, so a pair that would not commit would shuffle
   for ever.
 
+- **`games/test-sieve.mjs`** — the hidden-word game. Three parts carry it.
+  The marking, because a letter appearing twice is where this shape of game
+  is usually wrong and wrong in a way that looks right: a table of pairs
+  worked out by hand, and then the property that table is an instance of,
+  swept over several thousand real pairs — no guess is ever told a letter is
+  in the word more often than it is, and a word marked against itself is
+  right all the way along. The board, because the state being correct is not
+  the claim: the tiles are read out of the DOM with their states, their
+  labels and the computed style of both the fill and the marker, after real
+  typing, and the colour-blind switch is checked by reading what the three
+  states actually compute to with the colour off. And a solver, which keeps
+  every word still consistent with every mark so far and guesses from what is
+  left; if a mark ever lied the true answer would be filtered away and the
+  solver would run out, so finishing every game at every length is the
+  strongest statement available that the marks are honest. It also measures
+  what each length costs, which is how the page comes to say that a
+  three-letter word is harder than a ten-letter one — about seven guesses
+  against under three — rather than leaving somebody to find that out by
+  losing.
+
 - **`games/test-gridlock.mjs`** — the traffic game. Drawing is done with real
   pointer drags and checked as road: one-way the way it was dragged, two-way
   only after a drag back over it, refused into a blob that makes cars or out

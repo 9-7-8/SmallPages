@@ -208,3 +208,22 @@ script tag, so it is vendored as it comes.
 ```
 npm pack qrcode-generator@1.4.4
 ```
+
+---
+
+One other people's thing is **not** in here, and the reason is worth writing
+down. [`../games/sieve/words.js`](../games/sieve/words.js) is a word list from
+[SCOWL](http://wordlist.aspell.net/), the collective work Copyright 2000-2016
+Kevin Atkinson, redistributed under its own terms &mdash; which are kept in
+[`../games/sieve/WORDS-COPYRIGHT`](../games/sieve/WORDS-COPYRIGHT) and have to
+stay with it. By the rule above it belongs in this directory. It is in the
+game's own folder instead because
+[`../games/MAKING.md`](../games/MAKING.md) asks that a game be copyable on its
+own &mdash; folder out, one stylesheet link changed, still a game &mdash; and a
+game reaching into `vendor/` is not. The two rules want different things and
+self-containment won, so the notice travels with the file rather than with the
+directory.
+
+SCOWL is the free lineage of the Scrabble lexicon rather than the lexicon
+itself: Collins and TWL, the lists tournaments actually use, are copyrighted
+compilations that cannot be redistributed here at all.
