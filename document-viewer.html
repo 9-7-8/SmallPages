@@ -165,6 +165,8 @@
   .prose blockquote { border-left: 2px solid var(--line); padding-left: 1rem; margin-left: 0; color: var(--text-dim); }
   .prose hr { border: none; border-top: 1px solid var(--line-soft); margin: 2rem 0; }
   .prose img { max-width: 100%; height: auto; }
+  /* A comic page is the whole page rather than a picture in a paragraph. */
+  .prose .chapter.comic { text-align: center; }
   .prose table { border-collapse: collapse; width: auto; max-width: 100%; display: block; overflow-x: auto; }
   .prose th, .prose td { border: 1px solid var(--line-soft); padding: 0.35rem 0.65rem; text-align: left; }
   .prose th > p, .prose td > p, .prose li > p { margin: 0; }
@@ -253,7 +255,7 @@
   <div class="card">
     <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Choose a document to open">
       <div class="big">Drop a document here, or click to choose one</div>
-      <div class="hint"><code>.log</code> <code>.txt</code> <code>.md</code> <code>.json</code> <code>.xml</code> <code>.toml</code> <code>.csv</code> <code>.tsv</code> <code>.config</code> <code>.settings</code> &mdash; any text at all &mdash; plus <code>.pdf</code>, <code>.docx</code> and <code>.eml</code> &middot; opened in your browser, never uploaded</div>
+      <div class="hint"><code>.log</code> <code>.txt</code> <code>.md</code> <code>.json</code> <code>.xml</code> <code>.toml</code> <code>.csv</code> <code>.tsv</code> <code>.config</code> <code>.settings</code> &mdash; any text at all &mdash; plus <code>.pdf</code>, <code>.docx</code>, <code>.eml</code> and ebooks: <code>.epub</code> <code>.fb2</code> <code>.mobi</code> <code>.azw3</code> <code>.cbz</code> &middot; opened in your browser, never uploaded</div>
       <input type="file" id="fileInput">
     </div>
     <div class="status" id="status"></div>
@@ -498,6 +500,10 @@ const FORMAT_NAMES = new Map(Object.entries({
   diff: "diff", patch: "patch", sql: "SQL", srt: "subtitles", vtt: "subtitles",
 }));
 const MARKDOWN_EXT = new Set(["md", "markdown", "mdown", "mkd"]);
+const EBOOK_KINDS = new Set(["epub", "fb2", "fb2zip", "cbz", "mobi"]);
+const EBOOK_NAMES = new Map(Object.entries({
+  epub: "EPUB", fb2: "FictionBook", fb2zip: "FictionBook", cbz: "comic", mobi: "Kindle",
+}));
 
 const extOf = (name) => (name.includes(".") ? name.split(".").pop().toLowerCase() : "");
 
@@ -519,11 +525,13 @@ async function openDocument(file) {
   if (token !== openToken) return;
 
   currentKind = kind;
-  describe(file, kind === "text" ? (FORMAT_NAMES.get(ext) || "text") : kind);
+  describe(file, kind === "text" ? (FORMAT_NAMES.get(ext) || "text")
+    : (EBOOK_NAMES.get(kind) || kind));
 
   try {
     if (kind === "pdf") await openPdf(file, token);
     else if (kind === "docx") await openDocx(file, token);
+    else if (EBOOK_KINDS.has(kind)) await openEbook(file, token, kind);
     else if (kind === "email") await openEmail(file, token);
     else if (kind === "zip") openStrayZip(file);
     else if (kind === "binary") await openHex(file, token);
@@ -545,8 +553,23 @@ async function sniff(file, ext) {
 
   if (magic(0x25, 0x50, 0x44, 0x46)) return "pdf";                 // %PDF
   if (magic(0x50, 0x4b, 0x03, 0x04) || magic(0x50, 0x4b, 0x05, 0x06)) {
-    return ext === "docx" || ext === "docm" || ext === "dotx" ? "docx" : "zip";
+    if (ext === "docx" || ext === "docm" || ext === "dotx") return "docx";
+    /* An EPUB is a ZIP whose first entry is an uncompressed `mimetype`
+       holding its own media type, which the spec requires precisely so
+       that a reader can tell one without unpacking anything. */
+    const lead = new TextDecoder("latin1").decode(head.subarray(30, 58));
+    if (lead === "mimetypeapplication/epub+zip") return "epub";
+    if (ext === "epub") return "epub";
+    if (ext === "cbz") return "cbz";
+    if (/\.fb2\.zip$/i.test(file.name) || ext === "fbz") return "fb2zip";
+    return "zip";
   }
+  /* A PalmDB says what it holds at byte 60: BOOKMOBI for a Kindle file of
+     any vintage, TEXtREAd for a plain PalmDOC book. */
+  const palm = new TextDecoder("latin1").decode(head.subarray(60, 68));
+  if (palm === "BOOKMOBI" || palm === "TEXtREAd") return "mobi";
+  if (["mobi", "azw", "azw3", "azw4", "prc", "pdb"].includes(ext)) return "mobi";
+  if (ext === "fb2") return "fb2";
   if (ext === "pdf") return "pdf";
   if (ext === "eml" || ext === "mbox") return "email";
   if (MARKDOWN_EXT.has(ext)) return "markdown";
@@ -600,6 +623,7 @@ function reset() {
   rules = [];
   rulesEl.textContent = "";
   mailState = null;
+  bookState = null;
   for (const url of blobUrls) URL.revokeObjectURL(url);
   blobUrls = [];
   if (pdfDoc) { pdfDoc.destroy?.(); pdfDoc = null; }
@@ -2154,6 +2178,846 @@ function docxTable(tbl, ctx) {
   return `${html}</table>`;
 }
 
+/* --------------------------------------------------------------- ebooks -- */
+
+/* Five ways a book arrives, and one shape out the other end: a list of
+   chapters, each of which can build itself a DOM node when it is asked to,
+   plus whatever the file said about its own title and author.
+
+     · .epub        a ZIP: META-INF/container.xml names the OPF, the OPF's
+                    spine is the reading order, its manifest is everything
+                    else. EPUB 2 and 3 differ mostly in where the contents
+                    list lives — an NCX in 2, a nav document in 3 — and both
+                    are read here.
+     · .fb2         one XML file, Russian in origin and still common for
+                    older scans. Pictures are base64 at the end of it.
+                    Also accepted zipped, which is how it is usually sent.
+     · .cbz         a ZIP of pictures in name order, which is what a comic
+                    is. One picture is one page here rather than one
+                    chapter, because that is how you read it.
+     · .mobi .prc   a PalmDB: a header, then records, the text ones
+       .azw .azw3   concatenated and usually squeezed with PalmDOC, which is
+                    a byte-level LZ77 small enough to write out below.
+     · .pdb         the same container holding nothing but text.
+
+   What is not here is said out loud rather than failed at: a book with DRM
+   on it, and the HUFF/CDIC compression some Kindle files use instead of
+   PalmDOC, are both recognised and named. Neither can be read without
+   either a key or a great deal more code, and a viewer that says so is
+   worth more than one that shows an empty page.
+
+   None of the markup inside a book is ever parsed by this document. Every
+   chapter is read into a document of its own that has no window to run in,
+   and then rebuilt element by element through the same allowlist the mail
+   reader uses, which is why no script, no style and no remote address
+   survives the trip. */
+
+const EBOOK_MIME = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif",
+  webp: "image/webp", bmp: "image/bmp", svg: "image/svg+xml", avif: "image/avif",
+  tif: "image/tiff", tiff: "image/tiff",
+};
+const EBOOK_IMG = /\.(jpe?g|png|gif|webp|bmp|svg|avif|tiff?)$/i;
+
+let bookState = null;
+
+/* "../images/a.png" against "OEBPS/text/ch1.xhtml" is "OEBPS/images/a.png".
+   Zip entries are flat strings, so this is string work rather than URL work
+   — and it has to be, because a relative path in a book resolves against
+   the archive and not against this page's address. */
+function bookPath(base, rel) {
+  const stack = base.split("/").slice(0, -1);
+  let clean = rel.split("#")[0].split("?")[0];
+  try { clean = decodeURIComponent(clean); } catch { /* leave it as written */ }
+  if (clean.startsWith("/")) { stack.length = 0; clean = clean.slice(1); }
+  for (const part of clean.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") stack.pop();
+    else stack.push(part);
+  }
+  return stack.join("/");
+}
+
+const bookMime = (name) => EBOOK_MIME[(name.split(".").pop() || "").toLowerCase()] || "application/octet-stream";
+
+/* Someone else's markup, read without this document ever parsing it. An
+   XHTML chapter is XML and is parsed as XML first; a great many books in
+   the wild are not well formed, so a parser error falls back to the HTML
+   parser, which is what a reading system would have done anyway. */
+function bookParse(text, asXml) {
+  if (asXml) {
+    const dom = new DOMParser().parseFromString(text, "application/xhtml+xml");
+    if (!dom.querySelector("parsererror")) return dom;
+  }
+  return new DOMParser().parseFromString(text, "text/html");
+}
+
+/* A cover is very often an <svg> wrapping one <image>, which the allowlist
+   drops whole because an inline SVG can carry scripts. The picture inside it
+   is the whole page, so it is lifted out and put back as an <img> before the
+   cleaning runs, and the SVG goes. */
+function unwrapSvgImages(root) {
+  for (const svg of [...root.querySelectorAll("svg")]) {
+    const inner = svg.querySelector("image");
+    const href = inner && (inner.getAttribute("href")
+      || inner.getAttributeNS("http://www.w3.org/1999/xlink", "href"));
+    if (href) {
+      const img = root.ownerDocument.createElement("img");
+      img.setAttribute("src", href);
+      img.setAttribute("alt", svg.getAttribute("aria-label") || "Cover");
+      svg.replaceWith(img);
+    } else {
+      svg.remove();
+    }
+  }
+}
+
+/* Turning one chapter's parsed markup into the node that goes on screen.
+   `ctx.pictures` is a map of archive path to blob URL, filled in before this
+   runs because the cleaning is synchronous and unzipping is not. */
+function bookChapterNode(dom, ctx) {
+  const body = dom.body || dom.documentElement;
+  unwrapSvgImages(body);
+  const node = document.createElement("div");
+  node.className = "chapter";
+  cleanInto(body, node, ctx);
+  return node;
+}
+
+function bookCtx(book, href) {
+  return {
+    keepIds: true,
+    idPrefix: "bk-" + href.replace(/[^a-zA-Z0-9]+/g, "-") + "-",
+    pictures: book.pictures,
+    here: href,
+    book,
+    image(img, ctx) {
+      const raw = (img.getAttribute("src") || "").trim();
+      const alt = img.getAttribute("alt") || "";
+      const url = ctx.pictures.get(bookPath(ctx.here, raw));
+      if (url) {
+        const made = document.createElement("img");
+        made.src = url;
+        made.alt = alt;
+        made.loading = "lazy";
+        return made;
+      }
+      const gone = document.createElement("span");
+      gone.className = "held";
+      gone.textContent = alt ? `[${alt}]` : "[picture]";
+      return gone;
+    },
+    /* A link inside a book nearly always points at another part of the same
+       book. Those become anchors into the chapter they name, so a footnote
+       goes where footnotes go; anything pointing out at the web is left to
+       the ordinary rule. */
+    link(raw, ctx) {
+      const href = (raw || "").trim();
+      if (!href) return "";
+      if (/^(https?:|mailto:|tel:)/i.test(href)) return href;
+      if (href.startsWith("#")) return "#" + ctx.idPrefix + href.slice(1);
+      const target = bookPath(ctx.here, href);
+      const at = ctx.book.chapters.findIndex((c) => c.href === target);
+      if (at < 0) return "";
+      const hash = href.includes("#") ? href.split("#")[1] : "";
+      return `#chapter-${at}${hash ? "/" + hash : ""}`;
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ epub -- */
+
+async function readEpubBook(file, entries) {
+  const asText = async (name) => {
+    const entry = entries.get(name);
+    if (!entry) return null;
+    return (await unzipEntry(file, entry)).text();
+  };
+
+  const containerXml = await asText("META-INF/container.xml");
+  if (!containerXml) throw new Error("there is no META-INF/container.xml inside it");
+  const container = new DOMParser().parseFromString(containerXml, "application/xml");
+  const rootfile = container.querySelector("rootfile");
+  const opfPath = rootfile && rootfile.getAttribute("full-path");
+  if (!opfPath) throw new Error("its container names no package file");
+
+  const opfXml = await asText(opfPath);
+  if (!opfXml) throw new Error(`its package file ${opfPath} is missing`);
+  const opf = new DOMParser().parseFromString(opfXml, "application/xml");
+
+  /* An encryption.xml is both how DRM is announced and how a perfectly
+     ordinary book obfuscates its fonts, so the two are told apart by what
+     is actually encrypted rather than by the file existing. */
+  const encXml = await asText("META-INF/encryption.xml");
+  let locked = false;
+  if (encXml) {
+    const enc = new DOMParser().parseFromString(encXml, "application/xml");
+    for (const ref of enc.querySelectorAll("CipherReference")) {
+      const uri = bookPath("x", ref.getAttribute("URI") || "");
+      if (!/\.(ttf|otf|woff2?)$/i.test(uri)) { locked = true; break; }
+    }
+  }
+
+  const manifest = new Map();
+  for (const item of opf.querySelectorAll("manifest > item")) {
+    const id = item.getAttribute("id");
+    if (!id) continue;
+    manifest.set(id, {
+      href: bookPath(opfPath, item.getAttribute("href") || ""),
+      type: item.getAttribute("media-type") || "",
+      props: item.getAttribute("properties") || "",
+    });
+  }
+
+  const meta = (name) => {
+    const n = [...opf.querySelectorAll("metadata > *")]
+      .find((e) => e.localName === name && e.namespaceURI !== opf.documentElement.namespaceURI
+        || e.localName === name);
+    return n ? n.textContent.trim() : "";
+  };
+
+  const spine = [];
+  for (const ref of opf.querySelectorAll("spine > itemref")) {
+    const item = manifest.get(ref.getAttribute("idref") || "");
+    if (!item) continue;
+    if (ref.getAttribute("linear") === "no" && spine.length) continue;
+    if (!entries.has(item.href)) continue;
+    spine.push(item);
+  }
+  if (!spine.length) throw new Error("its spine lists no readable chapters");
+
+  const book = {
+    format: "EPUB",
+    title: meta("title") || "",
+    author: meta("creator") || "",
+    locked,
+    pictures: new Map(),
+    file, entries, manifest,
+    chapters: spine.map((item, i) => ({
+      href: item.href,
+      label: `Chapter ${i + 1}`,
+      item,
+    })),
+  };
+
+  await labelFromContents(book, opf, opfPath, asText);
+  return book;
+}
+
+/* The contents list, from whichever of the two places this book keeps it.
+   Only the labels are taken: the order a book is read in is its spine, and a
+   contents list that disagrees with the spine is a contents list, not a
+   reordering. */
+async function labelFromContents(book, opf, opfPath, asText) {
+  const byHref = new Map();
+  book.chapters.forEach((c, i) => { if (!byHref.has(c.href)) byHref.set(c.href, i); });
+  const give = (href, label) => {
+    const at = byHref.get(bookPath(opfPath, href));
+    if (at != null && label && !book.chapters[at].titled) {
+      book.chapters[at].label = label;
+      book.chapters[at].titled = true;
+    }
+  };
+
+  const navItem = [...book.manifest.values()].find((m) => /\bnav\b/.test(m.props));
+  if (navItem) {
+    const navText = await asText(navItem.href);
+    if (navText) {
+      const dom = bookParse(navText, true);
+      const nav = [...dom.querySelectorAll("nav")]
+        .find((n) => (n.getAttribute("epub:type") || n.getAttribute("type") || "").includes("toc"))
+        || dom.querySelector("nav");
+      for (const a of nav ? nav.querySelectorAll("a[href]") : []) {
+        give(bookPath(navItem.href, a.getAttribute("href")).replace(opfPath.split("/").slice(0, -1).join("/") + "/", ""),
+             a.textContent.trim());
+      }
+      if (nav) {
+        for (const a of nav.querySelectorAll("a[href]")) {
+          const target = bookPath(navItem.href, a.getAttribute("href"));
+          const at = byHref.get(target);
+          if (at != null && a.textContent.trim() && !book.chapters[at].titled) {
+            book.chapters[at].label = a.textContent.trim();
+            book.chapters[at].titled = true;
+          }
+        }
+      }
+      if (book.chapters.some((c) => c.titled)) return;
+    }
+  }
+
+  const ncxId = opf.querySelector("spine") && opf.querySelector("spine").getAttribute("toc");
+  const ncx = (ncxId && book.manifest.get(ncxId))
+    || [...book.manifest.values()].find((m) => m.type === "application/x-dtbncx+xml");
+  if (!ncx) return;
+  const ncxText = await asText(ncx.href);
+  if (!ncxText) return;
+  const dom = new DOMParser().parseFromString(ncxText, "application/xml");
+  for (const point of dom.querySelectorAll("navPoint")) {
+    const content = point.querySelector("content");
+    const label = point.querySelector("navLabel > text");
+    if (!content || !label) continue;
+    const target = bookPath(ncx.href, content.getAttribute("src") || "");
+    const at = byHref.get(target);
+    if (at != null && label.textContent.trim() && !book.chapters[at].titled) {
+      book.chapters[at].label = label.textContent.trim();
+      book.chapters[at].titled = true;
+    }
+  }
+}
+
+/* Unzipping is asynchronous and the cleaning is not, so every picture a
+   chapter asks for is pulled out before the chapter is built — that chapter's
+   only, rather than the whole book's, so opening a novel with four hundred
+   illustrations does not cost four hundred inflates up front. */
+async function epubPictures(book, dom, here) {
+  const want = new Set();
+  for (const img of dom.querySelectorAll("img")) {
+    const src = (img.getAttribute("src") || "").trim();
+    if (src && !/^(https?:|data:)/i.test(src)) want.add(bookPath(here, src));
+  }
+  for (const im of dom.querySelectorAll("image")) {
+    const src = (im.getAttribute("href")
+      || im.getAttributeNS("http://www.w3.org/1999/xlink", "href") || "").trim();
+    if (src && !/^(https?:|data:)/i.test(src)) want.add(bookPath(here, src));
+  }
+  for (const path of want) {
+    if (book.pictures.has(path)) continue;
+    const entry = book.entries.get(path);
+    if (!entry) continue;
+    try {
+      const blob = await unzipEntry(book.file, entry);
+      book.pictures.set(path, blobUrl(new Blob([blob], { type: bookMime(path) })));
+    } catch { /* one missing picture is not a broken book */ }
+  }
+}
+
+async function epubChapter(book, i) {
+  const chapter = book.chapters[i];
+  const entry = book.entries.get(chapter.href);
+  if (!entry) throw new Error(`${chapter.href} is missing from the archive`);
+  const text = await (await unzipEntry(book.file, entry)).text();
+  const dom = bookParse(text, /xml|xhtml/.test(chapter.item.type) || /\.xhtml$/i.test(chapter.href));
+  await epubPictures(book, dom, chapter.href);
+  return bookChapterNode(dom, bookCtx(book, chapter.href));
+}
+
+/* ------------------------------------------------------------------- fb2 -- */
+
+/* FictionBook is one XML file with the pictures base64 at the bottom of it.
+   The markup is its own rather than HTML, so it is walked and turned into
+   elements here, which is the same job the .docx reader does and for the
+   same reason. */
+const FB2_BLOCK = {
+  p: "p", v: "p", subtitle: "h4", "text-author": "p",
+  epigraph: "blockquote", cite: "blockquote", poem: "blockquote",
+  stanza: "div", annotation: "blockquote", section: "div",
+};
+const FB2_INLINE = {
+  emphasis: "em", strong: "strong", strikethrough: "s", sub: "sub", sup: "sup",
+  code: "code", style: "span", a: "span",
+};
+
+function fb2Into(source, into, pictures, depth) {
+  for (const kid of source.childNodes) {
+    if (kid.nodeType === Node.TEXT_NODE) { into.append(kid.data); continue; }
+    if (kid.nodeType !== Node.ELEMENT_NODE) continue;
+    const tag = kid.localName;
+    if (tag === "binary" || tag === "description") continue;
+    if (tag === "empty-line") { into.append(document.createElement("br")); continue; }
+    if (tag === "image") {
+      const href = (kid.getAttribute("href")
+        || kid.getAttributeNS("http://www.w3.org/1999/xlink", "href") || "").replace(/^#/, "");
+      const url = pictures.get(href);
+      if (url) {
+        const img = document.createElement("img");
+        img.src = url;
+        img.alt = kid.getAttribute("alt") || "";
+        img.loading = "lazy";
+        into.append(img);
+      }
+      continue;
+    }
+    if (tag === "title") {
+      const h = document.createElement(depth > 1 ? "h3" : "h2");
+      fb2Into(kid, h, pictures, depth);
+      into.append(h);
+      continue;
+    }
+    const name = FB2_BLOCK[tag] || FB2_INLINE[tag];
+    if (!name) { fb2Into(kid, into, pictures, depth); continue; }
+    const made = document.createElement(name);
+    fb2Into(kid, made, pictures, tag === "section" ? depth + 1 : depth);
+    into.append(made);
+  }
+}
+
+function readFb2Book(text) {
+  const dom = new DOMParser().parseFromString(text, "application/xml");
+  if (dom.querySelector("parsererror")) throw new Error("its XML will not parse");
+  const pictures = new Map();
+  for (const bin of dom.querySelectorAll("binary")) {
+    const id = bin.getAttribute("id");
+    if (!id) continue;
+    try {
+      const raw = atob(bin.textContent.replace(/\s+/g, ""));
+      const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+      pictures.set(id, blobUrl(new Blob([bytes], { type: bin.getAttribute("content-type") || "image/jpeg" })));
+    } catch { /* a picture that will not decode is left out */ }
+  }
+
+  const pick = (sel) => {
+    const n = dom.querySelector(sel);
+    return n ? n.textContent.trim() : "";
+  };
+  const first = pick("title-info > author > first-name");
+  const last = pick("title-info > author > last-name");
+
+  const bodies = [...dom.querySelectorAll("FictionBook > body, body")];
+  const parts = [];
+  for (const body of bodies) {
+    const sections = [...body.children].filter((c) => c.localName === "section");
+    if (sections.length > 1) {
+      for (const s of sections) parts.push(s);
+    } else {
+      parts.push(body);
+    }
+  }
+
+  return {
+    format: "FictionBook",
+    title: pick("title-info > book-title"),
+    author: [first, last].filter(Boolean).join(" "),
+    pictures: new Map(),
+    chapters: parts.map((node, i) => ({
+      label: (node.querySelector(":scope > title") || {}).textContent
+        ? node.querySelector(":scope > title").textContent.trim().replace(/\s+/g, " ")
+        : `Part ${i + 1}`,
+      build() {
+        const box = document.createElement("div");
+        box.className = "chapter";
+        fb2Into(node, box, pictures, 1);
+        return box;
+      },
+    })),
+  };
+}
+
+/* ------------------------------------------------------------------- cbz -- */
+
+function readCbzBook(file, entries) {
+  const pages = [...entries.values()]
+    .filter((e) => EBOOK_IMG.test(e.name) && !e.name.startsWith("__MACOSX/"))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+  if (!pages.length) throw new Error("there are no pictures inside it");
+  return {
+    format: "comic",
+    title: "",
+    author: "",
+    pictures: new Map(),
+    chapters: pages.map((entry, i) => ({
+      label: `Page ${i + 1}`,
+      async build() {
+        const box = document.createElement("div");
+        box.className = "chapter comic";
+        const img = document.createElement("img");
+        img.src = blobUrl(new Blob([await unzipEntry(file, entry)], { type: bookMime(entry.name) }));
+        img.alt = entry.name;
+        box.append(img);
+        return box;
+      },
+    })),
+  };
+}
+
+/* ------------------------------------------------------------------ mobi -- */
+
+/* PalmDOC compression: a byte-level LZ77 with four cases. Below 0x09 is a
+   count of bytes to copy out as they are, 0x09 to 0x7f is that character,
+   0x80 to 0xbf is a two-byte back-reference, and anything above is a space
+   followed by the byte with its top bit cleared — which is how a format from
+   1996 spent one byte on the commonest pair in English prose. */
+function palmDoc(bytes) {
+  const out = [];
+  let i = 0;
+  while (i < bytes.length) {
+    const b = bytes[i++];
+    if (b === 0) out.push(0);
+    else if (b < 0x09) { for (let k = 0; k < b && i < bytes.length; k++) out.push(bytes[i++]); }
+    else if (b < 0x80) out.push(b);
+    else if (b < 0xc0) {
+      const pair = ((b << 8) | (bytes[i++] || 0)) & 0x3fff;
+      const dist = pair >> 3, len = (pair & 7) + 3;
+      if (dist === 0 || dist > out.length) break;
+      for (let k = 0; k < len; k++) out.push(out[out.length - dist]);
+    } else { out.push(32, b ^ 0x80); }
+  }
+  return Uint8Array.from(out);
+}
+
+function palmRecords(buffer) {
+  const view = new DataView(buffer);
+  if (buffer.byteLength < 78) throw new Error("it is too short to be a PalmDB file");
+  const count = view.getUint16(76, false);
+  const bounds = [];
+  for (let i = 0; i < count; i++) bounds.push(view.getUint32(78 + i * 8, false));
+  bounds.push(buffer.byteLength);
+  const type = new TextDecoder("latin1").decode(new Uint8Array(buffer, 60, 8));
+  return {
+    type,
+    count,
+    at: (i) => new Uint8Array(buffer, bounds[i], Math.max(0, bounds[i + 1] - bounds[i])),
+  };
+}
+
+function readMobiBook(buffer) {
+  const db = palmRecords(buffer);
+  const zero = db.at(0);
+  const head = new DataView(zero.buffer, zero.byteOffset, zero.byteLength);
+  const compression = head.getUint16(0, false);
+  const textLength = head.getUint32(4, false);
+  const textRecords = head.getUint16(8, false);
+  const encryption = head.getUint16(12, false);
+
+  if (encryption !== 0) {
+    throw new Error("it has DRM on it, which this page has no key for and will not guess at");
+  }
+  if (compression === 17480) {
+    throw new Error("it is squeezed with HUFF/CDIC rather than PalmDOC, which this page cannot unpack");
+  }
+  if (compression !== 1 && compression !== 2) {
+    throw new Error(`it uses compression type ${compression}, which this page does not know`);
+  }
+
+  const magic = zero.length >= 20 ? new TextDecoder("latin1").decode(zero.subarray(16, 20)) : "";
+  let encoding = "windows-1252", firstImage = 0, title = "";
+  if (magic === "MOBI") {
+    const code = head.getUint32(16 + 12, false);
+    if (code === 65001) encoding = "utf-8";
+    const headerLength = head.getUint32(16 + 4, false);
+    if (headerLength >= 0x70) firstImage = head.getUint32(16 + 0x6c, false);
+    const nameOffset = headerLength >= 0x5c ? head.getUint32(16 + 0x54, false) : 0;
+    const nameLength = headerLength >= 0x5c ? head.getUint32(16 + 0x58, false) : 0;
+    if (nameOffset && nameLength && nameOffset + nameLength <= zero.length) {
+      title = new TextDecoder(encoding).decode(zero.subarray(nameOffset, nameOffset + nameLength));
+    }
+  }
+
+  const parts = [];
+  let total = 0;
+  for (let i = 1; i <= textRecords && i < db.count; i++) {
+    let rec = db.at(i);
+    if (compression === 2) rec = palmDoc(rec);
+    parts.push(rec);
+    total += rec.length;
+  }
+  const joined = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) { joined.set(part, at); at += part.length; }
+  const text = new TextDecoder(encoding, { fatal: false })
+    .decode(joined.subarray(0, Math.min(joined.length, textLength || joined.length)));
+
+  /* Pictures live in their own records after the text. A MOBI points at them
+     by number with recindex, and a KF8 file with kindle:embed, which counts
+     in base32 — the same records either way. */
+  const pictures = new Map();
+  if (firstImage > 0) {
+    for (let i = firstImage; i < db.count; i++) {
+      const rec = db.at(i);
+      if (rec.length < 4) continue;
+      const b = rec;
+      const isJpeg = b[0] === 0xff && b[1] === 0xd8;
+      const isPng = b[0] === 0x89 && b[1] === 0x50;
+      const isGif = b[0] === 0x47 && b[1] === 0x49;
+      if (!isJpeg && !isPng && !isGif) continue;
+      const type = isJpeg ? "image/jpeg" : isPng ? "image/png" : "image/gif";
+      pictures.set(i - firstImage + 1, blobUrl(new Blob([rec], { type })));
+    }
+  }
+
+  /* A page break is written <mbp:pagebreak/>, and HTML has no self-closing
+     syntax for an element it does not know: the parser opens it and makes
+     everything after it a child, so a book cut on them came out as one
+     chapter with its first heading eaten. Swapped for an <hr> first, which
+     is void and cannot swallow the rest of the book. */
+  const dom = new DOMParser().parseFromString(
+    text.replace(/<\s*mbp:pagebreak[^>]*>/gi, '<hr data-break="1">'), "text/html");
+  for (const img of dom.querySelectorAll("img")) {
+    const rec = img.getAttribute("recindex") || img.getAttribute("recindex".toUpperCase());
+    const embed = (img.getAttribute("src") || "").match(/kindle:embed:([0-9A-Za-z]+)/);
+    const n = rec ? parseInt(rec, 10) : (embed ? parseInt(embed[1], 32) : NaN);
+    const url = pictures.get(n);
+    if (url) img.setAttribute("src", url);
+    else img.removeAttribute("src");
+  }
+
+  /* A MOBI is one long document with page breaks in it rather than a file
+     per chapter, so the breaks are where it gets cut. Failing that, the
+     headings are; failing those, it stays one piece. */
+  /* Only a break that is a child of the body cuts the book. One buried in a
+     table cell is a layout detail, and splitting on it would leave half a
+     table in each piece. A heading, where there are no breaks at all, stays
+     with the chapter it opens and gives it its name. */
+  const body = dom.body;
+  const atBody = (n) => n.parentNode === body;
+  let cuts = [...body.querySelectorAll("hr[data-break]")].filter(atBody);
+  let headed = false;
+  if (!cuts.length) {
+    cuts = [...body.querySelectorAll("h1, h2")].filter(atBody);
+    headed = true;
+  }
+  /* One break makes two chapters, where one heading makes none: a book with
+     a single title at the top of it is one chapter with a title, and a book
+     with a single break in it is two halves. */
+  const chapters = [];
+  if (headed ? cuts.length < 2 : cuts.length < 1) {
+    chapters.push({ label: title || "The book", nodes: [...body.childNodes] });
+  } else {
+    let run = [], label = null;
+    const flush = () => {
+      if (!run.some((n) => (n.textContent || "").trim() || n.nodeName === "IMG")) return;
+      /* Cut on a break rather than a heading and there is no name to hand;
+         the chapter's own first heading is the one it would have been given
+         anyway, so it is asked for before falling back to a number. */
+      let name = label;
+      if (!name) {
+        for (const n of run) {
+          const h = n.nodeType === Node.ELEMENT_NODE
+            && (/^H[1-6]$/.test(n.nodeName) ? n : n.querySelector("h1, h2, h3, h4, h5, h6"));
+          if (h && h.textContent.trim()) { name = h.textContent.trim(); break; }
+        }
+      }
+      chapters.push({ label: name || `Chapter ${chapters.length + 1}`, nodes: run });
+    };
+    for (const node of [...body.childNodes]) {
+      if (cuts.includes(node)) {
+        flush();
+        run = headed ? [node] : [];
+        label = headed ? (node.textContent || "").trim() : null;
+        continue;
+      }
+      run.push(node);
+    }
+    flush();
+  }
+
+  return {
+    format: db.type === "TEXtREAd" ? "PalmDOC" : "Kindle",
+    title: title.trim(),
+    author: "",
+    pictures: new Map(),
+    chapters: chapters.map((c, i) => ({
+      label: (c.label || `Chapter ${i + 1}`).replace(/\s+/g, " ").slice(0, 80),
+      build() {
+        const box = document.createElement("div");
+        box.className = "chapter";
+        const holder = document.createElement("div");
+        for (const n of c.nodes) holder.append(n.cloneNode(true));
+        cleanInto(holder, box, { keepIds: false, image: mobiImage });
+        return box;
+      },
+    })),
+  };
+}
+
+/* The picture records were pulled out above and the src rewritten to point
+   at them, so by here the only thing worth passing through is one of this
+   page's own blob addresses. Anything else in a Kindle file's src — a
+   recindex that named no record, a kindle:embed that did not resolve — has
+   nothing behind it. */
+function mobiImage(img) {
+  const src = (img.getAttribute("src") || "").trim();
+  const alt = img.getAttribute("alt") || "";
+  if (src.startsWith("blob:")) {
+    const made = document.createElement("img");
+    made.src = src;
+    made.alt = alt;
+    made.loading = "lazy";
+    return made;
+  }
+  const gone = document.createElement("span");
+  gone.className = "held";
+  gone.textContent = alt ? `[${alt}]` : "[picture]";
+  return gone;
+}
+
+function readPdbText(buffer) {
+  const db = palmRecords(buffer);
+  const zero = db.at(0);
+  const head = new DataView(zero.buffer, zero.byteOffset, zero.byteLength);
+  const compression = head.getUint16(0, false);
+  if (compression !== 1 && compression !== 2) {
+    throw new Error(`it uses compression type ${compression}, which this page does not know`);
+  }
+  const records = head.getUint16(8, false);
+  const parts = [];
+  for (let i = 1; i <= records && i < db.count; i++) {
+    parts.push(compression === 2 ? palmDoc(db.at(i)) : db.at(i));
+  }
+  const total = parts.reduce((n, p) => n + p.length, 0);
+  const joined = new Uint8Array(total);
+  let at = 0;
+  for (const p of parts) { joined.set(p, at); at += p.length; }
+  return new TextDecoder("windows-1252").decode(joined);
+}
+
+/* -------------------------------------------------------------- showing -- */
+
+async function openEbook(file, token, kind) {
+  setStatus("Unpacking the book…");
+  let book;
+
+  if (kind === "epub" || kind === "cbz" || kind === "fb2zip") {
+    const entries = readZip(await file.arrayBuffer());
+    if (token !== openToken) return;
+    if (kind === "cbz") book = readCbzBook(file, entries);
+    else if (kind === "fb2zip") {
+      const inner = [...entries.values()].find((e) => /\.fb2$/i.test(e.name));
+      if (!inner) throw new Error("there is no .fb2 inside it");
+      book = readFb2Book(await (await unzipEntry(file, inner)).text());
+    } else book = await readEpubBook(file, entries);
+  } else if (kind === "fb2") {
+    book = readFb2Book(await file.text());
+  } else {
+    const buffer = await file.arrayBuffer();
+    if (token !== openToken) return;
+    const db = palmRecords(buffer);
+    if (db.type === "TEXtREAd") {
+      const text = readPdbText(buffer);
+      setLines(text.replace(/\r\n?/g, "\n").split("\n"));
+      showText();
+      setStatus(`Opened as a PalmDOC book — ${fmtNum(lines.length)} lines.`);
+      return;
+    }
+    book = readMobiBook(buffer);
+  }
+  if (token !== openToken) return;
+
+  if (book.locked) {
+    throw new Error("it has DRM on it, which this page has no key for and will not guess at");
+  }
+  if (!book.chapters.length) throw new Error("there is nothing readable inside it");
+
+  bookState = book;
+  const bits = [book.format];
+  if (book.title) bits.push(`“${book.title}”`);
+  if (book.author) bits.push(book.author);
+  bits.push(`${fmtNum(book.chapters.length)} ${book.chapters.length === 1
+    ? (book.format === "comic" ? "page" : "chapter")
+    : (book.format === "comic" ? "pages" : "chapters")}`);
+  docmetaEl.textContent = `${fmtSize(file.size)} · ${bits.join(" · ")}`;
+
+  await showChapter(0, token);
+}
+
+async function buildChapter(book, i) {
+  const chapter = book.chapters[i];
+  if (chapter.build) return await chapter.build();
+  return await epubChapter(book, i);
+}
+
+async function showChapter(i, token) {
+  const book = bookState;
+  if (!book || i < 0 || i >= book.chapters.length) return;
+  book.at = i;
+  let node;
+  try {
+    node = await buildChapter(book, i);
+  } catch (err) {
+    node = document.createElement("div");
+    node.className = "chapter";
+    const p = document.createElement("p");
+    p.className = "held";
+    p.textContent = `This chapter would not open: ${err.message}`;
+    node.append(p);
+  }
+  if (token != null && token !== openToken) return;
+  showProseNode(node);
+  bookActions();
+  /* A link to another chapter is a jump rather than a scroll, so it is
+     caught here: the chapter is opened and then the anchor inside it is
+     scrolled to, which is the only way one of them can work at all when a
+     book is shown a chapter at a time. */
+  for (const a of renderEl.querySelectorAll("a[data-inside]")) {
+    a.addEventListener("click", (ev) => {
+      const [where, id] = a.getAttribute("href").slice(1).split("/");
+      ev.preventDefault();
+      if (where.startsWith("chapter-")) {
+        const n = Number(where.slice(8));
+        showChapter(n, null).then(() => {
+          if (id) renderEl.querySelector(`[id$="-${CSS.escape(id)}"]`)?.scrollIntoView();
+        });
+      } else {
+        renderEl.querySelector("#" + CSS.escape(where))?.scrollIntoView();
+      }
+    });
+  }
+  const words = (renderEl.textContent.match(/\S+/g) || []).length;
+  const what = book.format === "comic" ? "page" : "chapter";
+  setStatus(`${book.chapters[i].label} — ${what} ${i + 1} of ${book.chapters.length}`
+    + (words ? `, ${fmtNum(words)} words.` : "."));
+}
+
+function bookActions() {
+  const book = bookState;
+  docactsEl.textContent = "";
+
+  const picker = document.createElement("select");
+  picker.setAttribute("aria-label", book.format === "comic" ? "Page" : "Chapter");
+  book.chapters.forEach((c, i) => {
+    const opt = document.createElement("option");
+    opt.value = String(i);
+    opt.textContent = `${i + 1}. ${c.label}`;
+    picker.appendChild(opt);
+  });
+  picker.value = String(book.at);
+  picker.addEventListener("change", () => showChapter(Number(picker.value), null));
+  docactsEl.appendChild(picker);
+
+  const back = ghostButton("‹ Back", () => showChapter(book.at - 1, null));
+  const on = ghostButton("Next ›", () => showChapter(book.at + 1, null));
+  back.disabled = book.at === 0;
+  on.disabled = book.at === book.chapters.length - 1;
+  docactsEl.append(back, on);
+
+  docactsEl.appendChild(ghostButton("Whole book as text", () => wholeBookAsText()));
+  docactsEl.appendChild(copyRendered());
+}
+
+/* Every chapter at once, as lines, which is what puts the filters and find
+   over a whole book rather than over the chapter you happen to be looking
+   at. It is the expensive direction — every chapter has to be built — so it
+   is asked for rather than done on the way in. */
+async function wholeBookAsText() {
+  const book = bookState;
+  const token = openToken;
+  setStatus("Reading the whole book…");
+  const out = [];
+  for (let i = 0; i < book.chapters.length; i++) {
+    setProgress(i / book.chapters.length);
+    let node;
+    try { node = await buildChapter(book, i); } catch { continue; }
+    if (token !== openToken) return;
+    out.push(book.chapters[i].label, "");
+    /* Off the side of the screen rather than hidden: innerText is the text
+       as *rendered*, so a holder set to visibility:hidden gives back nothing
+       at all, and every chapter came out as its heading and no words. */
+    const holder = document.createElement("div");
+    holder.className = "prose";
+    holder.style.cssText = "position:fixed;left:-10000px;top:0;width:70ch;";
+    holder.append(node);
+    document.body.append(holder);
+    out.push(...(holder.innerText || "").replace(/\r\n?/g, "\n").split("\n"));
+    holder.remove();
+    out.push("");
+  }
+  setProgress(null);
+  setLines(out);
+  docactsEl.textContent = "";
+  docactsEl.appendChild(ghostButton("Back to the book", () => showChapter(book.at, null)));
+  showText();
+  setStatus(`The whole book as text — ${fmtNum(lines.length)} lines.`);
+}
+
 /* ---------------------------------------------------------------- .eml -- */
 
 /* An .eml is RFC 5322: a block of headers, a blank line, and a body that is
@@ -2435,20 +3299,29 @@ function cleanInto(source, into, ctx) {
     if (MAIL_DROP.has(tag)) continue;
     if (!MAIL_TAGS.has(tag)) { cleanInto(kid, into, ctx); continue; }
 
-    if (tag === "img") { into.append(mailImage(kid, ctx)); continue; }
+    if (tag === "img") { into.append((ctx.image || mailImage)(kid, ctx)); continue; }
 
     // A target this page will not follow leaves nothing worth keeping the tag
     // for: the words stay, underlined in the accent colour they would not be.
-    const href = tag === "a" ? mailLink(kid.getAttribute("href") || "") : "";
+    // A book resolves its own links instead, because most of them point at
+    // another chapter of itself rather than out at the web.
+    const href = tag === "a" ? (ctx.link || mailLink)(kid.getAttribute("href") || "", ctx) : "";
     if (tag === "a" && !href) { cleanInto(kid, into, ctx); continue; }
 
     const made = document.createElement(SWAPS[tag] || tag);
     const title = kid.getAttribute("title");
     if (title) made.title = title;
+    /* An id is kept so that a link inside the book can reach it; nothing
+       else on the element survives, and an id cannot do anything on its
+       own. */
+    if (ctx.keepIds) {
+      const id = kid.getAttribute("id");
+      if (id) made.id = ctx.idPrefix + id;
+    }
     if (href) {
       made.href = href;
-      made.rel = "noopener noreferrer";
-      made.target = "_blank";
+      if (href.startsWith("#")) made.dataset.inside = "1";
+      else { made.rel = "noopener noreferrer"; made.target = "_blank"; }
     }
     if (tag === "td" || tag === "th") {
       for (const span of ["colspan", "rowspan"]) {

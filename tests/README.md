@@ -484,6 +484,21 @@ Suites are named for the page they exercise. The ones worth knowing about:
   there is no draw in this game, so a pair that would not commit would shuffle
   for ever.
 
+- **`test-docv.mjs`** also carries the ebook readers, and every book it
+  opens is built in the suite rather than carried in: a ZIP written with its
+  own central directory because that is the end the page reads from, a
+  FictionBook with its pictures base64 at the foot of it, a comic, and a
+  PalmDB whose records are squeezed with a PalmDOC compressor written
+  alongside — which matters, because a compressor that only emitted literals
+  would never put the decompressor's back-references through their paces.
+  Building them is also the only way to have the awkward ones: a book with
+  DRM set in its header, one marked as HUFF/CDIC, a cover that is an SVG
+  wrapping a picture, a chapter with a `<script>` in it, and an EPUB under a
+  name that says nothing so the sniffing has to work off the `mimetype`
+  entry the format puts first for exactly that purpose. What is read back is
+  the page: the chapter list, the text on screen, whether a picture actually
+  decoded to the size it should be, and what became of the links.
+
 - **`games/test-sieve.mjs`** — the hidden-word game. Three parts carry it.
   The marking, because a letter appearing twice is where this shape of game
   is usually wrong and wrong in a way that looks right: a table of pairs

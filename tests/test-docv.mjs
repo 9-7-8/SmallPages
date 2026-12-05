@@ -4,6 +4,7 @@
 
 import { chromium, CHROMIUM_BIN, WORK } from './lib/env.mjs';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 
 const URL = 'http://127.0.0.1:8099/document-viewer.html';
 const D = WORK + '/docs';
@@ -28,7 +29,11 @@ const errs = [];
 page.on('pageerror', e => errs.push('pageerror: ' + e.message));
 // pdf.js is fetched rather than carried, so a checkout with no network logs
 // that it could not be — which is the environment talking, not the page.
-const NOISE = /favicon|404|ERR_NAME|net::|pdf\.js couldn't be loaded|unpkg\.com/;
+/* The last two are refusals this suite asks for on purpose — a book with
+   DRM and one squeezed a way this page cannot unpack. The page prints the
+   error for whoever is looking at the console, which is right; what it says
+   on screen is what the checks below read. */
+const NOISE = /favicon|404|ERR_NAME|net::|pdf\.js couldn't be loaded|unpkg\.com|it has DRM on it|HUFF\/CDIC/;
 page.on('console', m => { if (m.type() === 'error' && !NOISE.test(m.text())) errs.push(m.text()); });
 const ok = (n, c, x = '') => console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  <<< ' + x));
 
@@ -272,6 +277,439 @@ ok('Markdown with a colon in its first line is still Markdown',
    (await acts()).includes('rendered'), (await acts()).join());
 await open('wide.txt');
 ok('a .txt is still text', await page.$eval('#viewport', v => v.classList.contains('on')), '');
+
+
+/* ---- ebooks ---- */
+
+/* Built here rather than carried in: a book is a zip of XML, or one XML
+   file, or a PalmDB of squeezed records, and all three are small enough to
+   write out. That also means the awkward cases can be made on purpose —
+   a book with DRM on it, one squeezed the one way this page cannot unpack,
+   a cover that is an SVG wrapping a picture — which is most of what is
+   worth checking. */
+
+const BK = (name) => `${D}/bk-${name}`;
+
+function pngOf(w, h, rgb) {
+  const chunk = (tag, data) => {
+    const body = Buffer.concat([Buffer.from(tag), data]);
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32 ? zlib.crc32(body) : crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; ihdr[9] = 2;
+  const rows = [];
+  for (let y = 0; y < h; y++) {
+    rows.push(Buffer.from([0]), Buffer.concat(Array.from({ length: w }, () => Buffer.from(rgb))));
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(Buffer.concat(rows))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+let crcTable = null;
+function crc32(buf) {
+  if (!crcTable) {
+    crcTable = new Int32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      crcTable[n] = c;
+    }
+  }
+  let c = -1;
+  for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+}
+
+/* A ZIP with local headers and a central directory, because that is what the
+   page reads: it walks the directory at the end rather than the headers, so
+   a writer that only produced the headers would prove nothing. */
+function zipOf(files) {
+  const locals = [], central = [];
+  let at = 0;
+  for (const [name, body, store] of files) {
+    const raw = Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8');
+    const packed = store ? raw : zlib.deflateRawSync(raw);
+    const nameBuf = Buffer.from(name, 'utf8');
+    const crc = crc32(raw);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x800, 6);
+    local.writeUInt16LE(store ? 0 : 8, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(packed.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    locals.push(local, nameBuf, packed);
+    const dir = Buffer.alloc(46);
+    dir.writeUInt32LE(0x02014b50, 0);
+    dir.writeUInt16LE(20, 4); dir.writeUInt16LE(20, 6);
+    dir.writeUInt16LE(0x800, 8);
+    dir.writeUInt16LE(store ? 0 : 8, 10);
+    dir.writeUInt32LE(crc, 16);
+    dir.writeUInt32LE(packed.length, 20);
+    dir.writeUInt32LE(raw.length, 24);
+    dir.writeUInt16LE(nameBuf.length, 28);
+    dir.writeUInt32LE(at, 42);
+    central.push(dir, nameBuf);
+    at += 30 + nameBuf.length + packed.length;
+  }
+  const dirBuf = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(dirBuf.length, 12);
+  end.writeUInt32LE(at, 16);
+  return Buffer.concat([...locals, dirBuf, end]);
+}
+
+const CH1 = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ignored</title>
+<style>body{color:#f0f}</style></head><body>
+<h1>The First Part</h1>
+<p>It was a <em>bright</em> cold day.</p>
+<p id="note">A <a href="chapter2.xhtml#end">link onward</a>.</p>
+<img src="../images/plate.png" alt="A plate"/>
+<script>window.BOOK_RAN = 1;</script>
+<p><a href="https://example.com/out">Somewhere else</a></p>
+</body></html>`;
+
+const CH2 = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ignored</title></head><body>
+<h1>The Second Part</h1><p>A <strong>bold</strong> claim.</p>
+<p id="end">The end of it.</p></body></html>`;
+
+const COVERPAGE = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Cover</title></head><body>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 60 40"><image width="60" height="40" xlink:href="../images/cover.png"/></svg>
+</body></html>`;
+
+const OPF = (withNav) => `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="id">urn:uuid:test</dc:identifier>
+    <dc:title>A Test Of Books</dc:title>
+    <dc:creator>Ada Pseudonym</dc:creator>
+  </metadata>
+  <manifest>
+    ${withNav ? '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' : ''}
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="cv" href="text/cover.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c1" href="text/chapter1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="text/chapter2.xhtml" media-type="application/xhtml+xml"/>
+    <item id="p1" href="images/plate.png" media-type="image/png"/>
+    <item id="p2" href="images/cover.png" media-type="image/png"/>
+  </manifest>
+  <spine toc="ncx"><itemref idref="cv"/><itemref idref="c1"/><itemref idref="c2"/></spine>
+</package>`;
+
+const NAVDOC = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+<nav epub:type="toc"><ol>
+<li><a href="text/cover.xhtml">The Cover</a></li>
+<li><a href="text/chapter1.xhtml">The First Part</a></li>
+<li><a href="text/chapter2.xhtml">The Second Part</a></li>
+</ol></nav></body></html>`;
+
+const NCXDOC = `<?xml version="1.0" encoding="utf-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>
+<navPoint id="a"><navLabel><text>NCX Cover</text></navLabel><content src="text/cover.xhtml"/></navPoint>
+<navPoint id="b"><navLabel><text>NCX First</text></navLabel><content src="text/chapter1.xhtml"/></navPoint>
+</navMap></ncx>`;
+
+const epubFiles = (withNav) => [
+  ['mimetype', 'application/epub+zip', true],
+  ['META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" '
+    + 'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+    + '<rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/>'
+    + '</rootfiles></container>'],
+  ['OEBPS/book.opf', OPF(withNav)],
+  ...(withNav ? [['OEBPS/nav.xhtml', NAVDOC]] : []),
+  ['OEBPS/toc.ncx', NCXDOC],
+  ['OEBPS/text/cover.xhtml', COVERPAGE],
+  ['OEBPS/text/chapter1.xhtml', CH1],
+  ['OEBPS/text/chapter2.xhtml', CH2],
+  ['OEBPS/images/plate.png', pngOf(8, 6, [220, 40, 40])],
+  ['OEBPS/images/cover.png', pngOf(60, 40, [40, 90, 220])],
+];
+
+fs.writeFileSync(BK('book.epub'), zipOf(epubFiles(true)));
+fs.writeFileSync(BK('ncx.epub'), zipOf(epubFiles(false)));
+// The same bytes under a name that says nothing, to prove the sniffing.
+fs.writeFileSync(BK('mystery.zip'), zipOf(epubFiles(true)));
+
+const FB2 = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"
+             xmlns:l="http://www.w3.org/1999/xlink">
+<description><title-info><book-title>A Fiction Of Books</book-title>
+<author><first-name>Boris</first-name><last-name>Imaginary</last-name></author>
+</title-info></description>
+<body>
+<section><title><p>The Opening</p></title>
+<p>A line with <emphasis>emphasis</emphasis> in it.</p><empty-line/>
+<p>After the blank.</p><image l:href="#pic1"/></section>
+<section><title><p>The Closing</p></title>
+<poem><stanza><v>A line of verse,</v><v>and a second.</v></stanza></poem></section>
+</body>
+<binary id="pic1" content-type="image/png">${pngOf(10, 4, [30, 200, 90]).toString('base64')}</binary>
+</FictionBook>`;
+fs.writeFileSync(BK('book.fb2'), FB2);
+fs.writeFileSync(BK('book.fb2.zip'), zipOf([['book.fb2', FB2]]));
+
+fs.writeFileSync(BK('book.cbz'), zipOf([
+  ['pages/p01.png', pngOf(12, 9, [200, 30, 30])],
+  ['pages/p02.png', pngOf(12, 9, [30, 200, 30])],
+  ['pages/p03.png', pngOf(12, 9, [30, 30, 200])],
+  ['notes.txt', 'not a page'],
+]));
+
+/* PalmDOC, written the way the format wants it so the page's unpacking is
+   put through its three cases rather than only its literals. */
+function palmdoc(data) {
+  const out = [];
+  let i = 0;
+  while (i < data.length) {
+    let bestLen = 0, bestDist = 0;
+    for (let d = i - 1; d >= Math.max(0, i - 2047); d--) {
+      let l = 0;
+      while (l < 10 && i + l < data.length && data[d + l] === data[i + l]) l++;
+      if (l > bestLen) { bestLen = l; bestDist = i - d; }
+      if (bestLen === 10) break;
+    }
+    if (bestLen >= 3) {
+      const pair = (bestDist << 3) | (bestLen - 3);
+      out.push(0x80 | (pair >> 8), pair & 0xff);
+      i += bestLen;
+      continue;
+    }
+    const c = data[i];
+    if (c === 0x20 && i + 1 < data.length && data[i + 1] >= 0x40 && data[i + 1] < 0x80) {
+      out.push(data[i + 1] ^ 0x80); i += 2; continue;
+    }
+    if (c === 0 || (c >= 0x09 && c < 0x80)) { out.push(c); i++; continue; }
+    const run = [];
+    while (i < data.length && run.length < 8 && !(data[i] === 0 || (data[i] >= 0x09 && data[i] < 0x80))) {
+      run.push(data[i]); i++;
+    }
+    out.push(run.length, ...run);
+  }
+  return Buffer.from(out);
+}
+
+const MOBI_HTML = Buffer.from('<html><head></head><body>'
+  + '<h1>Chapter The First</h1><p>Mobi prose, repeated prose, repeated prose.</p>'
+  + '<img recindex="00001"/>'
+  + '<mbp:pagebreak/>'
+  + '<h1>Chapter The Second</h1><p>The second chapter, and the end.</p>'
+  + '</body></html>', 'utf8');
+
+const TINY_JPEG = Buffer.from(
+  '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0a'
+  + 'HBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAA'
+  + 'AAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64');
+
+function mobiOf({ compression = 2, encryption = 0, images = [TINY_JPEG] } = {}) {
+  const title = Buffer.from('A Mobi Of Books', 'utf8');
+  const chunks = [];
+  for (let i = 0; i < MOBI_HTML.length; i += 4096) chunks.push(MOBI_HTML.subarray(i, i + 4096));
+  const textRecs = chunks.map((c) => (compression === 2 ? palmdoc(c) : Buffer.from(c)));
+  const mobi = Buffer.alloc(232);
+  mobi.write('MOBI', 0);
+  mobi.writeUInt32BE(232, 4);
+  mobi.writeUInt32BE(2, 8);
+  mobi.writeUInt32BE(65001, 12);
+  mobi.writeUInt32BE(1 + textRecs.length, 0x50);
+  mobi.writeUInt32BE(16 + 232, 0x54);
+  mobi.writeUInt32BE(title.length, 0x58);
+  mobi.writeUInt32BE(1 + textRecs.length, 0x6c);
+  const head0 = Buffer.alloc(16);
+  head0.writeUInt16BE(compression, 0);
+  head0.writeUInt32BE(MOBI_HTML.length, 4);
+  head0.writeUInt16BE(textRecs.length, 8);
+  head0.writeUInt16BE(4096, 10);
+  head0.writeUInt16BE(encryption, 12);
+  const records = [Buffer.concat([head0, mobi, title, Buffer.from([0])]), ...textRecs, ...images];
+
+  const header = Buffer.alloc(78);
+  header.write('book', 0);
+  header.write('BOOKMOBI', 60, 'latin1');
+  header.writeUInt16BE(records.length, 76);
+  const info = Buffer.alloc(records.length * 8);
+  let at = 78 + records.length * 8 + 2;
+  records.forEach((r, i) => {
+    info.writeUInt32BE(at, i * 8);
+    info.writeUInt8(0, i * 8 + 4);
+    info.writeUInt8(i, i * 8 + 7);
+    at += r.length;
+  });
+  return Buffer.concat([header, info, Buffer.alloc(2), ...records]);
+}
+
+fs.writeFileSync(BK('book.mobi'), mobiOf());
+fs.writeFileSync(BK('plain.mobi'), mobiOf({ compression: 1 }));
+fs.writeFileSync(BK('locked.azw'), mobiOf({ encryption: 1 }));
+const huff = mobiOf();
+huff.writeUInt16BE(17480, huff.readUInt32BE(78));
+fs.writeFileSync(BK('huff.mobi'), huff);
+
+const openBook = async (name) => open(`bk-${name}`);
+/* `page.$eval` throws when its selector matches nothing, and "the picture is
+   not there" is precisely the failure these checks exist to catch — so two
+   breakages took the whole run down with a stack trace instead of printing a
+   FAIL. Asked through evaluate with a null for "nothing", every one of them
+   survives the thing it is looking for being absent. */
+const firstImg = () => page.evaluate(() => {
+  const i = document.querySelector('#render img');
+  return i ? { w: i.naturalWidth, h: i.naturalHeight, alt: i.alt } : null;
+});
+const firstHref = () => page.evaluate(() => {
+  const a = document.querySelector('#render a');
+  return a ? a.getAttribute('href') : null;
+});
+const meta = () => page.textContent('#docmeta');
+const chapters = () => page.$$eval('#docacts option', n => n.map(o => o.textContent));
+const pickChapter = (i) => page.selectOption('#docacts select', String(i));
+
+/* --- epub --- */
+
+await openBook('book.epub');
+ok('an EPUB opens as a book', /EPUB/.test(await meta()), await meta());
+ok('and says whose it is and how long',
+   /A Test Of Books/.test(await meta()) && /Ada Pseudonym/.test(await meta())
+   && /3 chapters/.test(await meta()), await meta());
+ok('its chapters are named out of the EPUB 3 contents list',
+   (await chapters()).join('|') === '1. The Cover|2. The First Part|3. The Second Part',
+   (await chapters()).join('|'));
+
+{
+  const img = await firstImg();
+  ok('a cover that is an SVG wrapping a picture still shows the picture',
+     !!img && img.w === 60 && img.h === 40, JSON.stringify(img));
+}
+
+await pickChapter(1);
+await page.waitForTimeout(350);
+ok('picking a chapter shows it', /bright cold day/.test(await shown()), (await shown()).slice(0, 60));
+{
+  const img = await firstImg();
+  ok('a picture beside the chapter is found through its relative path',
+     !!img && img.w === 8 && img.h === 6, JSON.stringify(img));
+}
+ok('nothing in the book ran',
+   await page.evaluate(() => window.BOOK_RAN === undefined
+     && !document.querySelector('#render script, #render style')),
+   String(await page.evaluate(() => window.BOOK_RAN)));
+ok('a link to another chapter became a link into this page',
+   (await firstHref()) === '#chapter-2/end', String(await firstHref()));
+ok('and a link out at the web is kept, and kept at arm\'s length',
+   await page.$$eval('#render a', as => {
+     const out = as.find(a => a.href.startsWith('https://'));
+     return !!out && out.rel === 'noopener noreferrer' && out.target === '_blank';
+   }), String(await page.$$eval('#render a', as => as.map(a => a.getAttribute('href')).join())));
+
+await openBook('ncx.epub');
+ok('a book with no EPUB 3 contents falls back to the NCX',
+   (await chapters()).slice(0, 2).join('|') === '1. NCX Cover|2. NCX First',
+   (await chapters()).join('|'));
+
+await openBook('mystery.zip');
+ok('an EPUB under any name is still an EPUB, because its first entry says so',
+   /EPUB/.test(await meta()), await meta());
+
+/* The whole book, which is what puts the filters over more than one chapter. */
+await openBook('book.epub');
+await click('Whole book as text');
+await page.waitForTimeout(600);
+const whole = await page.$eval('#viewport', v => v.innerText);
+ok('the whole book reads out as text',
+   /bright cold day/.test(whole) && /bold/.test(whole) && /The Second Part/.test(whole),
+   whole.replace(/\s+/g, ' ').slice(0, 80));
+ok('and the line filters are back with it',
+   await page.$eval('#viewport', v => v.classList.contains('on')), '');
+ok('with a way back to the book', (await acts()).includes('Back to the book'), (await acts()).join());
+
+/* --- fictionbook --- */
+
+await openBook('book.fb2');
+ok('an .fb2 opens', /FictionBook/.test(await meta()) && /A Fiction Of Books/.test(await meta()),
+   await meta());
+ok('and takes its author apart properly', /Boris Imaginary/.test(await meta()), await meta());
+ok('its sections are its chapters, named by their titles',
+   (await chapters()).join('|') === '1. The Opening|2. The Closing', (await chapters()).join('|'));
+ok('its markup becomes markup', await page.$eval('#render', r => !!r.querySelector('em')), '');
+{
+  const img = await firstImg();
+  ok('and a picture out of the base64 at the foot of it decodes',
+     !!img && img.w === 10 && img.h === 4, JSON.stringify(img));
+}
+
+await openBook('book.fb2.zip');
+ok('and a zipped one opens the same way',
+   /FictionBook/.test(await meta()) && (await chapters()).length === 2, await meta());
+
+/* --- comics --- */
+
+await openBook('book.cbz');
+ok('a .cbz opens as pages rather than chapters',
+   /comic/.test(await meta()) && /3 pages/.test(await meta()), await meta());
+ok('and the thing that is not a picture is not a page',
+   (await chapters()).join('|') === '1. Page 1|2. Page 2|3. Page 3', (await chapters()).join('|'));
+{
+  const img = await firstImg();
+  ok('a page is the picture itself', !!img && img.w === 12 && img.h === 9, JSON.stringify(img));
+}
+
+/* --- kindle --- */
+
+await openBook('book.mobi');
+ok('a PalmDOC-squeezed .mobi unpacks', /Kindle/.test(await meta()), await meta());
+ok('and is cut at its page breaks, with its own headings for names',
+   (await chapters()).join('|') === '1. Chapter The First|2. Chapter The Second',
+   (await chapters()).join('|'));
+ok('its text came back whole', /repeated prose, repeated prose/.test(await shown()),
+   (await shown()).slice(0, 70));
+{
+  const img = await firstImg();
+  ok('and a picture out of its records is on the page', !!img && img.w === 1, JSON.stringify(img));
+}
+
+await openBook('plain.mobi');
+ok('an unsqueezed one reads the same',
+   /Kindle/.test(await meta()) && /repeated prose/.test(await shown()), await meta());
+
+await openBook('locked.azw');
+ok('a book with DRM on it is named rather than mangled',
+   /DRM/.test(await status()) && /no key/.test(await status()), await status());
+await openBook('huff.mobi');
+ok('and so is the compression this page cannot unpack',
+   /HUFF\/CDIC/.test(await status()), await status());
+
+/* Nine breakages went through the ebook readers and all nine were caught:
+   the cover SVG left for the allowlist to drop, a picture looked up by what
+   the markup said rather than where the chapter sits, a chapter handed to
+   innerHTML instead of being rebuilt (five checks, the script among them),
+   the PalmDOC back-reference a byte short, the NCX never consulted, a locked
+   book opened anyway, the spine order ignored, the page-break split removed,
+   and the whole-book text read off a holder that was not rendered.
+
+   Two of them were caught only after the suite stopped falling over. `$eval`
+   throws when its selector matches nothing, and "there is no picture" is
+   exactly what these checks are for, so the two breakages that removed a
+   picture took the run down with a stack trace at 54 checks instead of
+   printing a FAIL. Every one of them now reads through `evaluate` and gets a
+   null back. That is the third time this repository has made that mistake —
+   see the foot of test-discord.mjs and of games/test-sieve.mjs — and it is
+   always the same shape: a check written against something being absent has
+   to survive it being absent. */
 
 console.log(errs.length ? 'CONSOLE ERRORS: ' + errs.join(' | ') : 'no console errors');
 
