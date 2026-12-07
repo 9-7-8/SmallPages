@@ -693,6 +693,257 @@ await openBook('huff.mobi');
 ok('and so is the compression this page cannot unpack',
    /HUFF\/CDIC/.test(await status()), await status());
 
+
+/* HUFF/CDIC, the other way a Kindle file is squeezed. Writing a book in it
+   means writing a Huffman table as well, which is the only way to have a file
+   in the format at all — nothing but Amazon's own tools produces one, and
+   there is no specimen to carry in.
+
+   That makes the usual worry sharper than usual: if the encoder below and the
+   decoder in the page share a misreading of the format, they agree with each
+   other and the check says nothing. So this table was checked against an
+   outside implementation before it was trusted — the fixture was handed to
+   the algorithm as the reference publishes it, which decoded it back to the
+   text that went in, and only then was the page asked. Two things were wrong
+   on the first pass and would not have been found any other way: the HUFF
+   header is 0x18 long rather than the 16 its four fields take, and the dict2
+   pairs begin at code length one rather than zero.
+
+   The code has to be *complete* — every one of the 2^32 windows has to land
+   somewhere — because a code is looked up before the decoder checks whether
+   it has run past the end of the data, so the padding in the last byte is
+   decoded too. 255 codes of eight bits take all but one byte-worth of the
+   space and 16 of twelve bits fill what the last one leaves, which also gets
+   both paths: eight bits or fewer is settled in the first table, and anything
+   longer has to walk the second to find its own length. */
+
+const PH8 = Array.from({ length: 255 }, (_, i) => Buffer.from([i + 1]));
+const PH12 = ['<p>', '</p>', '<h1>', '</h1>', 'the ', 'RECURSE', ' and ', 'ing ',
+              '<body>', '</body>', '<html>', '</html>', 'Chapter ', ' of ', '\n', '  ']
+  .map((s) => Buffer.from(s, 'latin1'));
+const LENGTHS = [[8, PH8.length], [12, PH12.length]];
+const P2 = (n) => Math.pow(2, n);
+
+const HUFF = (() => {
+  const minRaw = {}, maxRaw = {}, blocks = {};
+  const counts = Object.fromEntries(LENGTHS);
+  let boundary = P2(32), base = 0;
+  for (let L = 1; L <= 32; L++) {
+    const n = counts[L] || 0;
+    if (n) {
+      const top = boundary / P2(32 - L);
+      minRaw[L] = top - n;
+      maxRaw[L] = base + minRaw[L] + n - 1;
+      blocks[L] = base;
+      base += n;
+      boundary = minRaw[L] * P2(32 - L);
+    } else {
+      minRaw[L] = boundary / P2(32 - L);
+      maxRaw[L] = 0;
+    }
+  }
+  return { minRaw, maxRaw, blocks };
+})();
+
+function codeFor(index) {
+  for (const [L, n] of LENGTHS) {
+    if (index >= HUFF.blocks[L] && index < HUFF.blocks[L] + n) {
+      return [HUFF.maxRaw[L] - index, L];
+    }
+  }
+  throw new Error('no code for dictionary entry ' + index);
+}
+
+function huffRecord() {
+  const off1 = 24, off2 = 24 + 256 * 4;
+  const dict1 = new Array(256).fill(0);
+  for (const [L, n] of LENGTHS) {
+    for (let index = HUFF.blocks[L]; index < HUFF.blocks[L] + n; index++) {
+      const [codeRaw] = codeFor(index);
+      if (L <= 8) {
+        for (let b = codeRaw * P2(8 - L); b < (codeRaw + 1) * P2(8 - L); b++) {
+          dict1[b] = HUFF.maxRaw[L] * 256 + 0x80 + L;
+        }
+      } else {
+        dict1[Math.floor(codeRaw / P2(L - 8))] = 9;   // not terminal; walk from 9
+      }
+    }
+  }
+  // The header is 0x18, not the 16 its four fields take.
+  const head = Buffer.alloc(24);
+  head.write('HUFF', 0, 'latin1');
+  head.writeUInt32BE(0x18, 4);
+  head.writeUInt32BE(off1, 8);
+  head.writeUInt32BE(off2, 12);
+  const t1 = Buffer.alloc(1024);
+  dict1.forEach((v, i) => t1.writeUInt32BE(v >>> 0, i * 4));
+  const t2 = Buffer.alloc(256);
+  for (let L = 1; L <= 32; L++) {
+    t2.writeUInt32BE(HUFF.minRaw[L], (L - 1) * 8);
+    t2.writeUInt32BE(HUFF.maxRaw[L], (L - 1) * 8 + 4);
+  }
+  return Buffer.concat([head, t1, t2]);
+}
+
+function cdicRecord(entries) {
+  let bits = 8;
+  while (P2(bits) < entries.length) bits++;
+  const head = Buffer.alloc(16);
+  head.write('CDIC', 0, 'latin1');
+  head.writeUInt32BE(0x10, 4);
+  head.writeUInt32BE(entries.length, 8);
+  head.writeUInt32BE(bits, 12);
+  const offsets = Buffer.alloc(entries.length * 2);
+  const blob = [];
+  let at = entries.length * 2;
+  entries.forEach(([slice, done], i) => {
+    offsets.writeUInt16BE(at, i * 2);
+    const len = Buffer.alloc(2);
+    len.writeUInt16BE(slice.length | (done ? 0x8000 : 0));
+    blob.push(len, slice);
+    at += 2 + slice.length;
+  });
+  return Buffer.concat([head, offsets, ...blob]);
+}
+
+const PHRASE_AT = new Map();
+PH8.forEach((p, i) => PHRASE_AT.set(p.toString('latin1'), i));
+PH12.forEach((p, i) => PHRASE_AT.set(p.toString('latin1'), PH8.length + i));
+
+function huffEncode(parts) {
+  const out = [];
+  let acc = 0, n = 0;
+  for (const part of parts) {
+    const [codeRaw, L] = codeFor(PHRASE_AT.get(part));
+    acc = acc * P2(L) + codeRaw;
+    n += L;
+    while (n >= 8) { n -= 8; out.push(Math.floor(acc / P2(n)) & 0xff); acc %= P2(n); }
+  }
+  if (n) out.push((acc * P2(8 - n)) & 0xff);
+  return Buffer.from(out);
+}
+
+// Greedy: the longest phrase that fits, else the single byte.
+function huffParts(text) {
+  const data = Buffer.from(text, 'latin1');
+  const longest = PH12.map((p) => p.toString('latin1'))
+    .filter((p) => p !== 'RECURSE').sort((a, b) => b.length - a.length);
+  const out = [];
+  let i = 0;
+  while (i < data.length) {
+    const here = data.toString('latin1', i);
+    const hit = longest.find((p) => here.startsWith(p));
+    if (hit) { out.push(hit); i += hit.length; }
+    else { out.push(data.toString('latin1', i, i + 1)); i++; }
+  }
+  return out;
+}
+
+const HUFF_HTML = '<html><body><h1>Chapter one</h1><p>the cat and the hat</p>'
+  + '<mbp:pagebreak/><h1>Chapter two</h1><p>the end of the book</p></body></html>';
+const NESTED = ' [nested] ';
+
+function huffedMobi() {
+  const entries = [...PH8.map((p) => [p, true]), ...PH12.map((p) => [p, true])];
+  // One phrase is squeezed in its own right, which the decoder has to recurse
+  // for — the case that is easiest to leave unwritten and never notice.
+  entries[PHRASE_AT.get('RECURSE')] = [huffEncode(huffParts(NESTED)), false];
+  const packed = huffEncode([...huffParts(HUFF_HTML), 'RECURSE']);
+  const title = Buffer.from('A Huffed Book', 'latin1');
+  const mobi = Buffer.alloc(232);
+  mobi.write('MOBI', 0, 'latin1');
+  mobi.writeUInt32BE(232, 4);
+  mobi.writeUInt32BE(2, 8);
+  mobi.writeUInt32BE(65001, 12);
+  mobi.writeUInt32BE(2, 0x50);
+  mobi.writeUInt32BE(16 + 232, 0x54);
+  mobi.writeUInt32BE(title.length, 0x58);
+  mobi.writeUInt32BE(4, 0x6c);
+  mobi.writeUInt32BE(2, 0x70);                 // the HUFF record
+  mobi.writeUInt32BE(2, 0x74);                 // it and one CDIC
+  const rec0 = Buffer.alloc(16);
+  rec0.writeUInt16BE(17480, 0);
+  rec0.writeUInt32BE(HUFF_HTML.length + NESTED.length, 4);
+  rec0.writeUInt16BE(1, 8);
+  rec0.writeUInt16BE(4096, 10);
+  return palmDb([Buffer.concat([rec0, mobi, title, Buffer.from([0])]),
+                 packed, huffRecord(), cdicRecord(entries)]);
+}
+
+/* A record can carry more than text on the end of it, and the flags in the
+   header say how much. Written here the way the format wants it, read from
+   the back: a size that is its own last byte, then a count of overlap bytes
+   in the two low bits of the byte before that. Left on, it is a few bytes of
+   rubbish at the end of every record. */
+/* Two text records, not one, and that is the whole point of the fixture: the
+   reader clamps the joined text to the length the header declares, so rubbish
+   on the end of the *last* record falls off by itself and a one-record book
+   cannot tell whether anything was stripped at all. With two, what is left on
+   the first lands in the middle of the book and takes the tail off the end,
+   which is what the check below is looking at. */
+function trailingMobi() {
+  const one = Buffer.from('<html><body><p>Plain enough prose.</p>', 'latin1');
+  const two = Buffer.from('<p>And a second record.</p></body></html>', 'latin1');
+  const extra = Buffer.from([0x41, 0x42, 0x02, 0x63, 0x64, 0x65, 0x84]);
+  //                         ^filler^  ^count  ^--data--^  ^size (3 + 1)
+  const title = Buffer.from('A Trailing Book', 'latin1');
+  const mobi = Buffer.alloc(0xf8);
+  mobi.write('MOBI', 0, 'latin1');
+  mobi.writeUInt32BE(0xf8, 4);
+  mobi.writeUInt32BE(2, 8);
+  mobi.writeUInt32BE(65001, 12);
+  mobi.writeUInt32BE(2, 0x50);
+  mobi.writeUInt32BE(16 + 0xf8, 0x54);
+  mobi.writeUInt32BE(title.length, 0x58);
+  mobi.writeUInt16BE(3, 0xf2);                 // one trailing entry, and overlap
+  const rec0 = Buffer.alloc(16);
+  rec0.writeUInt16BE(1, 0);                    // not squeezed, so only the tails are at issue
+  rec0.writeUInt32BE(one.length + two.length, 4);
+  rec0.writeUInt16BE(2, 8);
+  rec0.writeUInt16BE(4096, 10);
+  return palmDb([Buffer.concat([rec0, mobi, title, Buffer.from([0])]),
+                 Buffer.concat([one, extra]), Buffer.concat([two, extra])]);
+}
+
+function palmDb(records) {
+  const header = Buffer.alloc(78);
+  header.write('book', 0, 'latin1');
+  header.write('BOOKMOBI', 60, 'latin1');
+  header.writeUInt16BE(records.length, 76);
+  const info = Buffer.alloc(records.length * 8);
+  let at = 78 + records.length * 8 + 2;
+  records.forEach((r, i) => {
+    info.writeUInt32BE(at, i * 8);
+    info.writeUInt8(i, i * 8 + 7);
+    at += r.length;
+  });
+  return Buffer.concat([header, info, Buffer.alloc(2), ...records]);
+}
+
+fs.writeFileSync(BK('huffed.mobi'), huffedMobi());
+fs.writeFileSync(BK('trailing.mobi'), trailingMobi());
+
+await openBook('huffed.mobi');
+ok('a HUFF/CDIC book unpacks rather than being turned away',
+   /Kindle/.test(await meta()) && !/HUFF/.test(await status()), await status());
+ok('and comes out cut into its chapters',
+   (await chapters()).join('|') === '1. Chapter one|2. Chapter two', (await chapters()).join('|'));
+ok('with the text the phrases spell',
+   /the cat and the hat/.test(await shown()), (await shown()).slice(0, 80));
+await pickChapter(1);
+await page.waitForTimeout(350);
+ok('and a phrase that is itself squeezed is unpacked in its turn',
+   /\[nested\]/.test(await shown()), (await shown()).slice(0, 90));
+
+await openBook('trailing.mobi');
+/* Asked as "the text is exactly this" rather than "the rubbish is not in
+   it": the bytes on the end are AB, a 2, cde and an 0x84, and a check for
+   them run together never matched, so leaving every one of them on the book
+   passed. */
+ok('what is stuck on the end of a record is not part of the book',
+   (await shown()).replace(/\s+/g, ' ').trim() === 'Plain enough prose. And a second record.',
+   JSON.stringify(await shown()));
+
 /* Nine breakages went through the ebook readers and all nine were caught:
    the cover SVG left for the allowlist to drop, a picture looked up by what
    the markup said rather than where the chapter sits, a chapter handed to
@@ -709,7 +960,25 @@ ok('and so is the compression this page cannot unpack',
    null back. That is the third time this repository has made that mistake —
    see the foot of test-discord.mjs and of games/test-sieve.mjs — and it is
    always the same shape: a check written against something being absent has
-   to survive it being absent. */
+   to survive it being absent.
+
+   Six more went through the HUFF/CDIC reader afterwards and all six were
+   caught: the length tables started at nought rather than one, the largest
+   code of a length taken as written rather than as the format stores it, a
+   phrase that is itself squeezed read as text, the 32-bit window taken from
+   the top half of the pair only, the extra-data flags read out of a header
+   too short to hold them, and what is stuck on the end of a record left on
+   it.
+
+   The last of those took two goes to catch, and the reason is worth keeping.
+   The first check asked that the rubbish was not in the text, spelled as the
+   letters run together — but it is AB, then a 2, then cde, so it never
+   matched and leaving every byte on passed. Asking instead that the text is
+   exactly right still passed, because the reader clamps the book to the
+   length its header declares and a tail on the *last* record falls off by
+   itself. It needed a book of two records, where what is left on the first
+   lands in the middle. Two wrong checks in a row for one breakage, and both
+   of them looked reasonable. */
 
 console.log(errs.length ? 'CONSOLE ERRORS: ' + errs.join(' | ') : 'no console errors');
 

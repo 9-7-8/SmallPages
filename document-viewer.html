@@ -2669,6 +2669,160 @@ function palmRecords(buffer) {
   };
 }
 
+/* HUFF/CDIC, the other way a Kindle file is squeezed. It is a Huffman code
+   over a dictionary of phrases rather than over bytes: a code names an entry
+   in the dictionary, and an entry is a run of text. The scheme is nobody's
+   secret and guards nothing — it is used on books with no DRM at all, and a
+   book with DRM is still refused above — it is simply bulkier to read than
+   PalmDOC, which is why this page did without it for a while.
+
+   The shape of it. One HUFF record holds two tables. `dict1` has an entry per
+   possible leading byte: a code of eight bits or fewer is settled there and
+   then, and anything longer is marked as needing the second table, where the
+   code's own length is found by walking the lengths until the code is no
+   longer below that length's smallest. `dict2` holds that smallest and
+   largest per length, and the pairs in it begin at length one rather than
+   zero — which is why a zero is put in front of them below. The smallest
+   *falls* as the length grows, which is what makes the walk terminate and is
+   the opposite of how a canonical code is usually laid out.
+
+   Then CDIC records hold the phrases, each behind a two-byte length whose top
+   bit says whether it is text already or is itself a little HUFF stream to be
+   run through the same decoder. */
+
+function huffTables(huff, cdics) {
+  const view = new DataView(huff.buffer, huff.byteOffset, huff.byteLength);
+  const tag = new TextDecoder("latin1").decode(huff.subarray(0, 4));
+  if (tag !== "HUFF" || view.getUint32(4, false) !== 0x18) {
+    throw new Error("its HUFF table is not one");
+  }
+  const off1 = view.getUint32(8, false), off2 = view.getUint32(12, false);
+
+  /* A code of length L left-aligned into 32 bits is at most 2^L - 1 before
+     the shift, so none of these ever passes 2^32 and all of it stays exact
+     in an ordinary number. */
+  const dict1 = [];
+  for (let i = 0; i < 256; i++) {
+    const v = view.getUint32(off1 + i * 4, false);
+    const codelen = v & 0x1f, term = v & 0x80, maxRaw = v >>> 8;
+    if (codelen === 0) throw new Error("its HUFF table has a zero-length code in it");
+    if (codelen <= 8 && !term) throw new Error("its HUFF table is inconsistent");
+    dict1.push([codelen, term, (maxRaw + 1) * Math.pow(2, 32 - codelen) - 1]);
+  }
+  const mincode = [0], maxcode = [Math.pow(2, 32) - 1];
+  for (let i = 0; i < 32; i++) {
+    const len = i + 1;
+    mincode.push(view.getUint32(off2 + i * 8, false) * Math.pow(2, 32 - len));
+    maxcode.push((view.getUint32(off2 + i * 8 + 4, false) + 1) * Math.pow(2, 32 - len) - 1);
+  }
+
+  const dictionary = [];
+  for (const cdic of cdics) {
+    const cv = new DataView(cdic.buffer, cdic.byteOffset, cdic.byteLength);
+    if (new TextDecoder("latin1").decode(cdic.subarray(0, 4)) !== "CDIC"
+        || cv.getUint32(4, false) !== 0x10) {
+      throw new Error("one of its CDIC records is not one");
+    }
+    const phrases = cv.getUint32(8, false), bits = cv.getUint32(12, false);
+    const n = Math.min(1 << bits, phrases - dictionary.length);
+    for (let i = 0; i < n; i++) {
+      const off = cv.getUint16(16 + i * 2, false);
+      const blen = cv.getUint16(16 + off, false);
+      dictionary.push({
+        bytes: cdic.subarray(18 + off, 18 + off + (blen & 0x7fff)),
+        done: (blen & 0x8000) !== 0,
+      });
+    }
+  }
+  return { dict1, mincode, maxcode, dictionary };
+}
+
+function huffUnpack(tables, data, depth = 0) {
+  if (depth > 8) throw new Error("its dictionary refers to itself");
+  const { dict1, mincode, maxcode, dictionary } = tables;
+  /* Eight bytes of slack so the last code can always be read as a whole
+     32-bit window, the way the format expects it to be. */
+  const padded = new Uint8Array(data.length + 8);
+  padded.set(data);
+  const view = new DataView(padded.buffer);
+
+  const out = [];
+  let bitsleft = data.length * 8, pos = 0, n = 32;
+  let hi = view.getUint32(0, false), lo = view.getUint32(4, false);
+
+  for (;;) {
+    if (n <= 0) {
+      pos += 4;
+      hi = view.getUint32(pos, false);
+      lo = view.getUint32(pos + 4, false);
+      n += 32;
+    }
+    /* The reference reads a 64-bit word and shifts it; this keeps the two
+       halves apart instead, because a 64-bit shift is not something this
+       language does without reaching for BigInt, and n is never outside 1..32
+       by the time it gets here. */
+    const code = n === 32 ? hi >>> 0 : (((hi << (32 - n)) | (lo >>> n)) >>> 0);
+
+    let [codelen, term, top] = dict1[code >>> 24];
+    if (!term) {
+      while (codelen <= 32 && code < mincode[codelen]) codelen++;
+      if (codelen > 32) throw new Error("a code in it is longer than the table allows");
+      top = maxcode[codelen];
+    }
+    n -= codelen;
+    bitsleft -= codelen;
+    if (bitsleft < 0) break;
+
+    const r = Math.floor((top - code) / Math.pow(2, 32 - codelen));
+    const entry = dictionary[r];
+    if (!entry) throw new Error("a code in it names a phrase that is not there");
+    if (!entry.done) {
+      /* A phrase can be squeezed in its own right. Marked while it is being
+         worked out, so one that refers to itself is caught rather than
+         chased. */
+      entry.done = null;
+      entry.bytes = huffUnpack(tables, entry.bytes, depth + 1);
+      entry.done = true;
+    } else if (entry.done === null) {
+      throw new Error("its dictionary refers to itself");
+    }
+    out.push(entry.bytes);
+  }
+
+  let total = 0;
+  for (const part of out) total += part.length;
+  const joined = new Uint8Array(total);
+  let at = 0;
+  for (const part of out) { joined.set(part, at); at += part.length; }
+  return joined;
+}
+
+/* A text record can carry more than text: the flags in the header say how
+   many extra things are stuck on the end of each one, each measured by a
+   little backwards number, and the last of them by two bits. None of it is
+   part of the book, and leaving it on puts a few bytes of rubbish at the end
+   of every record — which is a thing PalmDOC files quietly suffered from here
+   before this went in, not only the HUFF ones. */
+function trailingBytes(rec, flags) {
+  let num = 0;
+  for (let test = flags >> 1; test; test >>= 1) {
+    if (test & 1) {
+      let bitpos = 0, size = 0, at = rec.length - num;
+      for (;;) {
+        if (at <= 0) break;
+        const v = rec[at - 1];
+        size |= (v & 0x7f) << bitpos;
+        bitpos += 7;
+        at--;
+        if ((v & 0x80) !== 0 || bitpos >= 28) break;
+      }
+      num += size;
+    }
+  }
+  if (flags & 1) num += (rec[rec.length - num - 1] & 0x3) + 1;
+  return Math.min(num, rec.length);
+}
+
 function readMobiBook(buffer) {
   const db = palmRecords(buffer);
   const zero = db.at(0);
@@ -2681,20 +2835,31 @@ function readMobiBook(buffer) {
   if (encryption !== 0) {
     throw new Error("it has DRM on it, which this page has no key for and will not guess at");
   }
-  if (compression === 17480) {
-    throw new Error("it is squeezed with HUFF/CDIC rather than PalmDOC, which this page cannot unpack");
-  }
-  if (compression !== 1 && compression !== 2) {
+  if (compression !== 1 && compression !== 2 && compression !== 17480) {
     throw new Error(`it uses compression type ${compression}, which this page does not know`);
   }
 
   const magic = zero.length >= 20 ? new TextDecoder("latin1").decode(zero.subarray(16, 20)) : "";
   let encoding = "windows-1252", firstImage = 0, title = "";
+  let extraFlags = 0, huffAt = 0, huffCount = 0;
   if (magic === "MOBI") {
     const code = head.getUint32(16 + 12, false);
     if (code === 65001) encoding = "utf-8";
     const headerLength = head.getUint32(16 + 4, false);
     if (headerLength >= 0x70) firstImage = head.getUint32(16 + 0x6c, false);
+    if (headerLength >= 0x78) {
+      huffAt = head.getUint32(16 + 0x70, false);
+      huffCount = head.getUint32(16 + 0x74, false);
+    }
+    /* Which extras are stuck on the end of every text record. The field is at
+       0xf2, so the header has to actually reach 0xf4 for it to be there at
+       all — a shorter header has no flags and nothing to strip. Reading it
+       anyway lands in whatever follows the header, which on a 232-byte one is
+       the book's own title: two letters of it read as flags, and every text
+       record came back with its tail cut off. */
+    if (headerLength >= 0xf4 && zero.length >= 16 + 0xf4) {
+      extraFlags = head.getUint16(16 + 0xf2, false);
+    }
     const nameOffset = headerLength >= 0x5c ? head.getUint32(16 + 0x54, false) : 0;
     const nameLength = headerLength >= 0x5c ? head.getUint32(16 + 0x58, false) : 0;
     if (nameOffset && nameLength && nameOffset + nameLength <= zero.length) {
@@ -2702,11 +2867,24 @@ function readMobiBook(buffer) {
     }
   }
 
+  let huff = null;
+  if (compression === 17480) {
+    if (!huffCount || huffAt < 1 || huffAt + huffCount > db.count) {
+      throw new Error("it says it is squeezed with HUFF/CDIC but carries no table to do it with");
+    }
+    const cdics = [];
+    for (let i = 1; i < huffCount; i++) cdics.push(db.at(huffAt + i));
+    huff = huffTables(db.at(huffAt), cdics);
+  }
+
   const parts = [];
   let total = 0;
   for (let i = 1; i <= textRecords && i < db.count; i++) {
     let rec = db.at(i);
+    // Whatever is stuck on the end comes off before anything is unpacked.
+    if (extraFlags) rec = rec.subarray(0, rec.length - trailingBytes(rec, extraFlags));
     if (compression === 2) rec = palmDoc(rec);
+    else if (compression === 17480) rec = huffUnpack(huff, rec);
     parts.push(rec);
     total += rec.length;
   }

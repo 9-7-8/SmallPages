@@ -499,6 +499,18 @@ Suites are named for the page they exercise. The ones worth knowing about:
   the page: the chapter list, the text on screen, whether a picture actually
   decoded to the size it should be, and what became of the links.
 
+  The HUFF/CDIC book is the one that needed care. Nothing but Amazon's own
+  tools writes that format, so there is no specimen to carry in and the suite
+  has to build the Huffman table itself — which raises the obvious worry that
+  an encoder and a decoder written from one reading of a format agree with
+  each other and prove nothing. So the fixture was checked against an outside
+  implementation of the algorithm before the page was ever asked about it,
+  and that is what turned up the two things that were wrong: the HUFF header
+  is 0x18 long rather than the 16 its four fields take, and its table of code
+  lengths begins at one rather than nought. The check was run again on the
+  fixture the suite itself builds, so what is committed is known to be a real
+  HUFF/CDIC file and not merely one this page likes.
+
 - **`games/test-sieve.mjs`** — the hidden-word game. Three parts carry it.
   The marking, because a letter appearing twice is where this shape of game
   is usually wrong and wrong in a way that looks right: a table of pairs
