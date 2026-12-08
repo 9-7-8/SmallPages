@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<!-- Lined Paper, from SmallPages <https://github.com/9-7-8/SmallPages>
+     Copyright (C) 2026 Ixora. SPDX-License-Identifier: GPL-3.0-or-later
+     Free software with no warranty, under the GNU General Public License,
+     version 3 or later: see LICENSE in the repository, or
+     <https://www.gnu.org/licenses/>. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lined Paper</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  /* Layout and sizing, and one deliberate exception that is the whole page.
+     Every other page here declares no colour and takes the lot from
+     theme.css; this one is a picture of paper, and paper is a colour. So the
+     sheet has two of its own and the ruling has a third, and all three are
+     controls rather than styling: they live in the script beside the rest of
+     the ruling and arrive here as custom properties set on the sheet. The
+     chrome around it is untouched, which is why the page is dark and the
+     paper on it is white — the dark is this repository, and the white is the
+     thing being made. hex-clock.html is the only other page that breaks the
+     rule, for the same reason, and says so in the same place. */
+
+  body { margin: 0; padding: 2.6rem 1.5rem 5rem; min-height: 100vh; }
+  main { max-width: 1120px; margin: 0 auto; }
+
+  h1 { margin-bottom: 0.4rem; }
+  p.lede { margin: 0 0 1.8rem; max-width: 56ch; }
+
+  .work { display: grid; gap: 1.6rem; align-items: start; }
+  /* minmax(0, 1fr) rather than 1fr, and min-width on the children: a grid
+     column's automatic minimum is its content, and the content here is a
+     sheet of A4 at its own size, so a plain 1fr let the column grow to 794
+     pixels and pushed the whole page sideways instead of scaling the sheet
+     down into it. */
+  .work > * { min-width: 0; }
+  @media (min-width: 900px) { .work { grid-template-columns: 22rem minmax(0, 1fr); } }
+
+  .knobs { display: grid; gap: 1rem; }
+  .knobs .row { display: grid; gap: 0.75rem; grid-template-columns: 1fr 1fr; }
+  .knobs .field { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
+  .knobs label { font-size: 0.72rem; color: var(--text-faint); letter-spacing: 0.04em; }
+  .knobs input[type="number"], .knobs select { width: 100%; }
+  .knobs input[type="color"] {
+    width: 100%; height: 2.1rem; padding: 2px; cursor: pointer;
+    background: var(--sunken); border: 1px solid var(--line);
+  }
+  .knobs .checks { display: flex; gap: 1rem; flex-wrap: wrap; font-size: 0.8rem; }
+  .knobs .swatches { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+  .knobs .swatches button { font-size: 0.7rem; padding: 0.3rem 0.6rem; }
+
+  /* ------------------------------------------------------------ the sheet -- */
+
+  .stage {
+    display: grid; place-items: start center; padding: 1.2rem;
+    background: var(--sunken); border: 1px solid var(--line-soft);
+    overflow: auto;
+  }
+  /* The box is in millimetres and then scaled to fit, so what is on screen is
+     the same geometry the print and the saved files use rather than a second
+     drawing of it at screen size. */
+  .fit { transform-origin: top center; }
+  .sheet {
+    background-color: var(--paper);
+    box-shadow: 0 1px 24px rgba(0, 0, 0, 0.55);
+    position: relative;
+  }
+
+  .tally {
+    display: flex; gap: 1.1rem; flex-wrap: wrap; margin-top: 0.9rem;
+    font-size: 0.74rem; color: var(--text-faint); font-family: var(--mono);
+  }
+  .acts { display: flex; gap: 0.7rem; flex-wrap: wrap; margin-top: 1rem; }
+
+  .cssout {
+    margin-top: 1rem; font-family: var(--mono); font-size: 0.7rem;
+    white-space: pre-wrap; word-break: break-all; color: var(--text-dim);
+    background: var(--sunken); border: 1px solid var(--line-soft);
+    padding: 0.8rem; max-height: 11rem; overflow: auto;
+  }
+
+  p.status { min-height: 1.4em; margin: 0.8rem 0 0; }
+
+  .notes { margin-top: 2.6rem; display: grid; gap: 1.2rem; }
+  @media (min-width: 760px) { .notes { grid-template-columns: 1fr 1fr; } }
+  .notes h2 { margin-top: 0; }
+
+  /* Printing is the point of a sheet of paper, so the page gets out of the
+     way entirely and the sheet goes down at its own size, with the scaling
+     that fits it to the screen turned off and the `@page` rule the script
+     writes giving the printer the same measurements. */
+  @media print {
+    body { padding: 0; background: #fff; }
+    .home, h1, p.lede, .knobs, .tally, .acts, .cssout, .notes, p.status { display: none !important; }
+    .work, main { display: block; max-width: none; }
+    .stage { padding: 0; border: 0; background: none; overflow: visible; }
+    .fit { transform: none !important; width: auto !important; height: auto !important; }
+    .sheet { box-shadow: none; transform: none !important; }
+  }
+
+  @media (max-width: 480px) { body { padding: 1.6rem 0.75rem 3rem; } }
+</style>
+<style id="pagesize"></style>
+</head>
+<body>
+  <a class="home" href="index.html">&larr; index</a>
+
+  <main>
+    <h1>Lined Paper</h1>
+    <p class="lede">A sheet of ruled paper, drawn by the stylesheet rather than fetched as a
+    picture. Set the ruling and the spacing and the colours, then print it, save it, or take
+    the CSS and put the paper behind something of your own.</p>
+
+    <div class="work">
+      <div class="card knobs">
+        <div class="field">
+          <label for="rulingSel">Ruling</label>
+          <select id="rulingSel"></select>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label for="spacingIn" id="spacingLabel">Line spacing</label>
+            <input type="number" id="spacingIn" min="1" max="40" step="0.05" value="7.1"
+                   list="spacings">
+            <datalist id="spacings">
+              <option value="8.7">Wide ruled</option>
+              <option value="7.1">College ruled</option>
+              <option value="6.35">Narrow ruled</option>
+            </datalist>
+          </div>
+          <div class="field">
+            <label for="weightIn">Line weight</label>
+            <input type="number" id="weightIn" min="0.05" max="2" step="0.05" value="0.25">
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label for="paperCol">Paper</label>
+            <input type="color" id="paperCol" value="#fffefa">
+          </div>
+          <div class="field">
+            <label for="lineCol">Lines</label>
+            <input type="color" id="lineCol" value="#9ab4d4">
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Ready-made</label>
+          <div class="swatches" id="presets"></div>
+        </div>
+
+        <div class="checks">
+          <label><input type="checkbox" id="marginChk"> Margin line</label>
+          <label><input type="checkbox" id="holesChk"> Punch holes</label>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label for="marginIn">Margin at</label>
+            <input type="number" id="marginIn" min="5" max="120" step="1" value="32">
+          </div>
+          <div class="field">
+            <label for="marginCol">Margin line</label>
+            <input type="color" id="marginCol" value="#e4737c">
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label for="sizeSel">Paper size</label>
+            <select id="sizeSel"></select>
+          </div>
+          <div class="field">
+            <label for="turnSel">The way round</label>
+            <select id="turnSel">
+              <option value="portrait">Portrait</option>
+              <option value="landscape">Landscape</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="stage" id="stage">
+          <div class="fit" id="fit">
+            <div class="sheet" id="sheet" role="img" aria-label="A sheet of ruled paper"></div>
+          </div>
+        </div>
+        <div class="tally" id="tally"></div>
+        <div class="acts">
+          <button type="button" id="printBtn">Print it</button>
+          <button type="button" id="pngBtn" class="ghost">Save PNG</button>
+          <button type="button" id="svgBtn" class="ghost">Save SVG</button>
+          <button type="button" id="cssBtn" class="ghost">Copy the CSS</button>
+        </div>
+        <p class="status" id="say"></p>
+        <div class="cssout" id="cssout"></div>
+      </div>
+    </div>
+
+    <div class="notes">
+      <section class="card">
+        <h2>How it goes</h2>
+        <p>Every ruling here is a handful of repeating gradients and nothing else. A rule is a
+        stripe repeated down the sheet; squared paper is that twice, once each way; dots are one
+        round stripe tiled both ways; isometric is three families at thirty degrees and ninety.
+        A gradient only varies one way, so anything that has to break along its own length is
+        tiled like a grid of dots rather than ruled &mdash; which is what the dashed middle of
+        the handwriting ruling is, a row of very wide dots. A stave is the one that shows what
+        a gradient can really do: five lines and a gap all inside a single repeat, so one
+        declaration draws the whole page of music.</p>
+        <p>Everything is set in <b>millimetres</b>, which is what makes the sheet come out of a
+        printer the size it says it is. A browser reckons a millimetre at 96 dots to the
+        inch, so on screen it is only roughly right &mdash; a 4&nbsp;mm square may measure 3 or
+        5 against a real rule, depending on the screen. A quarter-millimetre rule is also less
+        than a whole pixel there, so the preview thickens some lines and thins others; that is
+        the screen, not the sheet. Printed, saved as SVG, or saved as PNG at a stated
+        resolution, it is exact.</p>
+        <p><b>Copy the CSS</b> gives you the real declarations, the same ones this page is
+        using to draw the sheet beside it &mdash; not a description of them. Paste it onto any
+        element and that element is the paper. The SVG and the PNG are built from the same
+        measurements, so all three agree by construction rather than by being checked against
+        each other.</p>
+      </section>
+      <section class="card">
+        <h2>What it is not</h2>
+        <p>It is not somewhere to write. There is no text on this page and nowhere to put any;
+        it makes the paper and stops there. <a href="blank-page.html">Blank Page</a> is the one
+        to write on, and it keeps what you type.</p>
+        <p><b>The dark is the page and the white is the paper.</b> Pages here declare no
+        colour and take the theme's; this one declares three, because what it is showing you
+        <em>is</em> a colour. <a href="hex-clock.html">Hex Clock</a> is the only other one that
+        breaks the rule, and for the same reason. The sheet opens white because paper is white; there is
+        a <em>Night</em> preset beside it, and both colours are yours to set outright.</p>
+        <p>The punch holes are drawn rather than cut. They go where a punch would put them
+        &mdash; four at 80&nbsp;mm on the A series, three at 4&frac14; inches on the American
+        sizes, and fewer when the sheet is too short for the whole set &mdash; but that only
+        matters if you are printing onto paper that already has them, and then they will not
+        line up with anybody's binder unless the page is printed at exactly 100%, which most
+        print dialogues do not open at.</p>
+        <p>A ruling is a pattern and knows nothing about where a page ends. Lines run to the
+        edge of the sheet rather than stopping at a margin, because that is what ruled paper
+        does; if you want a border, the margin line is the only one here.</p>
+      </section>
+    </div>
+  </main>
+<script>
+"use strict";
+
+/* ============================================================== the paper ===
+
+   One description of a ruling, three ways of drawing it. The description is a
+   list of families — parallel lines at an angle, a grid of dots, a single
+   line, a ring — measured in millimetres and in nothing else. The stylesheet
+   gets repeating gradients built from it, the SVG gets explicit lines built
+   from it, and the PNG is that SVG rasterised. Nothing measures anything
+   twice, which is the only reason the three can be trusted to agree.
+
+   An angle here is the angle of the lines themselves, clockwise from
+   horizontal with y running down the page. A CSS gradient is named by the
+   direction it *travels*, which is across the lines rather than along them,
+   and works out to 180 less the angle — so flat lines are a gradient at 180
+   degrees and upright ones at 90. */
+
+const MM = 25.4;
+const el = (id) => document.getElementById(id);
+
+/* `punch` is how that size is actually filed: four holes 80 mm apart on the
+   A series, three at 4¼ inches on the American ones, two on the small pad.
+   A sheet too short for the whole set drops holes off the end rather than
+   squeezing them, which is also what a punch does. */
+const PAPERS = [
+  { id: "a4", name: "A4", mm: [210, 297], punch: [4, 80] },
+  { id: "letter", name: "US Letter", mm: [215.9, 279.4], punch: [3, 108] },
+  { id: "legal", name: "US Legal", mm: [215.9, 355.6], punch: [3, 108] },
+  { id: "a5", name: "A5", mm: [148, 210], punch: [2, 80] },
+  { id: "a3", name: "A3", mm: [297, 420], punch: [4, 80] },
+  { id: "square", name: "Square, 200 mm", mm: [200, 200], punch: [2, 80] },
+];
+
+/* Each ruling says what its spacing means, because the one box on the left
+   means a different distance in each of them, and what it opens at. */
+const RULINGS = [
+  { id: "ruled", name: "Ruled", label: "Line spacing", spacing: 7.1,
+    note: "wide is 8.7, college 7.1, narrow 6.35" },
+  { id: "graph", name: "Graph", label: "Square", spacing: 5 },
+  { id: "dots", name: "Dot grid", label: "Dot spacing", spacing: 5 },
+  { id: "isometric", name: "Isometric", label: "Triangle side", spacing: 5 },
+  { id: "handwriting", name: "Handwriting", label: "Writing band", spacing: 8 },
+  { id: "music", name: "Music", label: "Between staff lines", spacing: 2.2 },
+  { id: "blank", name: "Blank", label: "Nothing to space", spacing: 7.1 },
+];
+
+const PRESETS = [
+  { name: "School", paper: "#fffefa", line: "#9ab4d4", margin: "#e4737c" },
+  { name: "Cream", paper: "#fbf3e0", line: "#b9a88a", margin: "#c98b86" },
+  { name: "Engineer", paper: "#f2f7f1", line: "#8fbf96", margin: "#8fbf96" },
+  { name: "Grey", paper: "#f4f4f4", line: "#c2c2c2", margin: "#9b9b9b" },
+  { name: "Night", paper: "#14161a", line: "#39485c", margin: "#7a4a52" },
+];
+
+const rulingOf = (id) => RULINGS.find((r) => r.id === id) || RULINGS[0];
+
+/* Everything the knobs are saying, as plain numbers. */
+function spec() {
+  const paper = PAPERS.find((p) => p.id === el("sizeSel").value) || PAPERS[0];
+  const turned = el("turnSel").value === "landscape";
+  const [w, h] = turned ? [paper.mm[1], paper.mm[0]] : paper.mm;
+  return {
+    ruling: el("rulingSel").value,
+    spacing: Math.max(0.5, Number(el("spacingIn").value) || 1),
+    width: Math.max(0.02, Number(el("weightIn").value) || 0.2),
+    paperColour: el("paperCol").value,
+    lineColour: el("lineCol").value,
+    margin: el("marginChk").checked,
+    marginAt: Math.max(1, Number(el("marginIn").value) || 1),
+    marginColour: el("marginCol").value,
+    holes: el("holesChk").checked,
+    size: paper.id, sizeName: paper.name, punch: paper.punch, turned, w, h,
+  };
+}
+
+/* The ruling as geometry. Paint order is top first, the way CSS stacks its
+   background layers. */
+function familiesOf(s) {
+  const out = [];
+  const w = s.width, c = s.lineColour, d = s.spacing;
+
+  if (s.holes) {
+    const r = 3, from = 12;
+    let [n, gap] = s.punch;
+    while (n > 2 && (n - 1) * gap + 2 * r + 8 > s.h) n--;      // shorter edge, fewer holes
+    if ((n - 1) * gap + 2 * r + 8 <= s.h) {
+      const first = (s.h - (n - 1) * gap) / 2;
+      for (let i = 0; i < n; i++) {
+        out.push({ kind: "ring", x: from, y: first + i * gap, r,
+                   width: Math.max(w, 0.3), fill: s.paperColour, colour: c });
+      }
+    }
+  }
+  if (s.margin) {
+    out.push({ kind: "single", axis: "x", at: s.marginAt, width: Math.max(w, 0.3), colour: s.marginColour });
+  }
+
+  if (s.ruling === "ruled") {
+    out.push({ kind: "lines", phi: 0, period: d, marks: [0], from: 0, width: w, colour: c });
+  } else if (s.ruling === "graph") {
+    out.push({ kind: "lines", phi: 0, period: d, marks: [0], from: 0, width: w, colour: c });
+    out.push({ kind: "lines", phi: 90, period: d, marks: [0], from: 0, width: w, colour: c });
+  } else if (s.ruling === "dots") {
+    const r = Math.max(w, 0.35);
+    out.push({ kind: "dots", stepX: d, stepY: d, atX: 0, atY: 0, rx: r, ry: r, colour: c });
+  } else if (s.ruling === "isometric") {
+    /* Thirty degrees each way and upright: the three families a sheet of
+       isometric paper is, and the only ruling here whose lines are not
+       square to the page. */
+    const across = d * Math.cos(Math.PI / 6);
+    out.push({ kind: "lines", phi: 30, period: across, marks: [0], from: 0, width: w, colour: c });
+    out.push({ kind: "lines", phi: -30, period: across, marks: [0], from: 0, width: w, colour: c });
+    out.push({ kind: "lines", phi: 90, period: d, marks: [0], from: 0, width: w, colour: c });
+  } else if (s.ruling === "handwriting") {
+    /* A band to write in and a gap to leave: top line, baseline, and a dashed
+       middle to bring the small letters up to. The dashes are the dot family
+       with a wide dot — a gradient varies one way only, so a line broken
+       along its length has to be tiled both ways like a grid of dots is. */
+    const gap = d * 0.8, period = d + gap;
+    const step = Math.max(2.4, d * 0.44);
+    out.push({ kind: "lines", phi: 0, period, marks: [0, d], from: gap, width: w, colour: c });
+    out.push({ kind: "dots", stepX: step, stepY: period, atX: 0, atY: gap + d / 2,
+               rx: step * 0.32, ry: Math.max(w, 0.15) / 2, colour: c });
+  } else if (s.ruling === "music") {
+    /* Five lines and a gap, the whole stave inside one repeat. */
+    const stave = d * 4, gap = d * 3.2, period = stave + gap;
+    out.push({ kind: "lines", phi: 0, period,
+               marks: [0, d, d * 2, d * 3, d * 4], from: gap, width: w, colour: c });
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ CSS -- */
+
+const mm = (n) => `${Math.round(n * 1000) / 1000}mm`;
+
+/* A family's marks with its offset folded in. A repeating gradient starts at
+   the top of the sheet whatever you do, so `from` cannot mean "begin one
+   space down" — it can only mean where the marks sit inside one period. The
+   SVG would reach the same lines without this, because it counts outwards
+   from the sheet rather than up from nought, but then the two drawings would
+   be working from two descriptions of the ruling and only arithmetic would
+   be keeping them in step. This way there is one description. */
+const slide = (f) => f.marks
+  .map((m) => ((((m + f.from) % f.period) + f.period) % f.period))
+  .sort((a, b) => a - b);
+
+function stopsOf(f) {
+  const out = [];
+  let at = 0;
+  for (const mark of f.marks) {
+    if (mark > at) out.push(`transparent ${mm(at)} ${mm(mark)}`);
+    out.push(`${f.colour} ${mm(mark)} ${mm(mark + f.width)}`);
+    at = mark + f.width;
+  }
+  if (at < f.period) out.push(`transparent ${mm(at)} ${mm(f.period)}`);
+  return out;
+}
+
+function cssOf(s, families) {
+  const image = [], size = [], position = [], repeat = [];
+  const push = (i, z, p, r) => { image.push(i); size.push(z); position.push(p); repeat.push(r); };
+
+  for (const f of families) {
+    if (f.kind === "lines") {
+      const slid = { ...f, marks: slide(f) };
+      push(`repeating-linear-gradient(${180 - f.phi}deg, ${stopsOf(slid).join(", ")})`,
+           "auto", "0 0", "repeat");
+    } else if (f.kind === "dots") {
+      push(`radial-gradient(${mm(f.rx)} ${mm(f.ry)} at center, `
+           + `${f.colour} 0 100%, transparent 100%)`,
+           `${mm(f.stepX)} ${mm(f.stepY)}`,
+           `${mm(f.atX - f.stepX / 2)} ${mm(f.atY - f.stepY / 2)}`, "repeat");
+    } else if (f.kind === "single") {
+      push(`linear-gradient(${f.colour}, ${f.colour})`,
+           f.axis === "x" ? `${mm(f.width)} 100%` : `100% ${mm(f.width)}`,
+           f.axis === "x" ? `${mm(f.at)} 0` : `0 ${mm(f.at)}`, "no-repeat");
+    } else if (f.kind === "ring") {
+      const inner = Math.max(0, f.r - f.width);
+      push(`radial-gradient(circle at ${mm(f.x)} ${mm(f.y)}, ${f.fill} 0 ${mm(inner)}, `
+           + `${f.colour} ${mm(inner)} ${mm(f.r)}, transparent ${mm(f.r)})`,
+           "auto", "0 0", "no-repeat");
+    }
+  }
+
+  const lines = [`width: ${mm(s.w)};`, `height: ${mm(s.h)};`,
+                 `background-color: ${s.paperColour};`];
+  if (image.length) {
+    lines.push(`background-image:\n  ${image.join(",\n  ")};`);
+    lines.push(`background-size: ${size.join(", ")};`);
+    lines.push(`background-position: ${position.join(", ")};`);
+    lines.push(`background-repeat: ${repeat.join(", ")};`);
+  }
+  return { text: lines.join("\n"), image, size, position, repeat };
+}
+
+/* ------------------------------------------------------------------ SVG -- */
+
+/* Where a family's lines fall on a sheet this size. The same arithmetic the
+   gradient does, written out: a gradient measures from the middle of the box
+   outwards along its own direction, so an angled family starts half a
+   diagonal back from where a line through the corner would — which is the
+   only reason `phase` is here, and why it comes to nought for anything flat
+   or upright. */
+function runsOf(f, w, h) {
+  const rad = (f.phi * Math.PI) / 180;
+  const nx = Math.sin(rad), ny = Math.cos(rad);        // across the lines
+  const ux = Math.cos(rad), uy = -Math.sin(rad);       // along them
+  /* How far the box reaches along that normal, written as |w·nx| + |h·ny|
+     rather than through the gradient's own angle. The two are the same
+     number in arithmetic and not in a computer: going the long way made a
+     flat family come out 210.000000000000009 mm tall on a 210 mm sheet, and
+     that hair of a millimetre pushed the first line off the top edge, so the
+     SVG drew 29 rules where the stylesheet drew 30. The epsilon below is the
+     same complaint at the other end — a line landing exactly on a corner is
+     in, not out. */
+  const length = Math.abs(w * nx) + Math.abs(h * ny);
+  const phase = (w / 2) * nx + (h / 2) * ny - length / 2;
+
+  let lo = Infinity, hi = -Infinity;
+  for (const [x, y] of [[0, 0], [w, 0], [0, h], [w, h]]) {
+    const at = x * nx + y * ny;
+    lo = Math.min(lo, at);
+    hi = Math.max(hi, at);
+  }
+  const eps = f.period * 1e-9;
+  const reach = w + h;
+  const out = [];
+  for (const mark of slide(f)) {
+    const base = mark + phase;
+    for (let k = Math.ceil((lo - base - eps) / f.period);
+         k <= Math.floor((hi - base + eps) / f.period); k++) {
+      /* A gradient stop runs from the mark to mark-plus-width; an SVG stroke
+         is centred on where you put it. Half a width across the normal is
+         what makes the two the same line. */
+      const at = base + k * f.period + f.width / 2;
+      out.push([nx * at - ux * reach, ny * at - uy * reach,
+                nx * at + ux * reach, ny * at + uy * reach]);
+    }
+  }
+  return out;
+}
+
+function svgOf(s, families) {
+  const round = (n) => Math.round(n * 100) / 100;
+  const parts = [], defs = [];
+  let tile = 0;
+  for (const f of families) {
+    if (f.kind === "lines") {
+      for (const [x1, y1, x2, y2] of runsOf(f, s.w, s.h)) {
+        parts.push(`<line x1="${round(x1)}" y1="${round(y1)}" x2="${round(x2)}" `
+          + `y2="${round(y2)}" stroke="${f.colour}" stroke-width="${round(f.width)}"/>`);
+      }
+    } else if (f.kind === "dots") {
+      /* One tile and a rectangle filled with it, which is the same thing a
+         background-size does and a great deal smaller than the hundred
+         thousand circles writing them all out came to. */
+      const id = `t${tile++}`;
+      defs.push(`<pattern id="${id}" patternUnits="userSpaceOnUse" `
+        + `x="${round(f.atX - f.stepX / 2)}" y="${round(f.atY - f.stepY / 2)}" `
+        + `width="${round(f.stepX)}" height="${round(f.stepY)}">`
+        + `<ellipse cx="${round(f.stepX / 2)}" cy="${round(f.stepY / 2)}" `
+        + `rx="${round(f.rx)}" ry="${round(f.ry)}" fill="${f.colour}"/></pattern>`);
+      parts.push(`<rect width="${s.w}" height="${s.h}" fill="url(#${id})"/>`);
+    } else if (f.kind === "single") {
+      const [x1, y1, x2, y2] = f.axis === "x"
+        ? [f.at + f.width / 2, 0, f.at + f.width / 2, s.h]
+        : [0, f.at + f.width / 2, s.w, f.at + f.width / 2];
+      parts.push(`<line x1="${round(x1)}" y1="${round(y1)}" x2="${round(x2)}" y2="${round(y2)}" `
+        + `stroke="${f.colour}" stroke-width="${round(f.width)}"/>`);
+    } else if (f.kind === "ring") {
+      parts.push(`<circle cx="${round(f.x)}" cy="${round(f.y)}" r="${round(f.r - f.width / 2)}" `
+        + `fill="${f.fill}" stroke="${f.colour}" stroke-width="${round(f.width)}"/>`);
+    }
+  }
+  /* Reversed, because a background list is painted last-first and an SVG is
+     painted first-last, and the two have to come out looking the same. */
+  parts.reverse();
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${s.w}mm" height="${s.h}mm" `
+    + `viewBox="0 0 ${s.w} ${s.h}">\n`
+    + (defs.length ? `<defs>\n${defs.join("\n")}\n</defs>\n` : "")
+    + `<rect width="${s.w}" height="${s.h}" fill="${s.paperColour}"/>\n`
+    + parts.join("\n") + `\n</svg>\n`;
+}
+
+/* The PNG is the SVG drawn at a size, rather than a third set of lines. */
+async function pngBlob(s, svgText, dpi) {
+  const img = new Image();
+  await new Promise((ok, no) => {
+    img.onload = ok;
+    img.onerror = () => no(new Error("the browser would not draw the SVG"));
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgText);
+  });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round((s.w / MM) * dpi));
+  canvas.height = Math.max(1, Math.round((s.h / MM) * dpi));
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return new Promise((ok, no) => canvas.toBlob(
+    (b) => (b ? ok(b) : no(new Error("the canvas gave nothing back"))), "image/png"));
+}
+
+/* ------------------------------------------------------------ the page -- */
+
+const stage = el("stage"), fitEl = el("fit"), sheet = el("sheet");
+const PX_PER_MM = 96 / MM;
+let shown = null;
+
+function say(t) { el("say").textContent = t; }
+
+function fill() {
+  for (const r of RULINGS) {
+    const o = document.createElement("option");
+    o.value = r.id;
+    o.textContent = r.name;
+    el("rulingSel").appendChild(o);
+  }
+  for (const p of PAPERS) {
+    const o = document.createElement("option");
+    o.value = p.id;
+    o.textContent = `${p.name} — ${p.mm[0]} × ${p.mm[1]} mm`;
+    el("sizeSel").appendChild(o);
+  }
+  for (const p of PRESETS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "ghost";
+    b.textContent = p.name;
+    b.addEventListener("click", () => {
+      el("paperCol").value = p.paper;
+      el("lineCol").value = p.line;
+      el("marginCol").value = p.margin;
+      draw();
+      say(`${p.name}.`);
+    });
+    el("presets").appendChild(b);
+  }
+}
+
+function draw() {
+  const s = spec();
+  const families = familiesOf(s);
+  const css = cssOf(s, families);
+  shown = { s, families, css };
+
+  sheet.style.setProperty("--paper", s.paperColour);
+  sheet.style.width = mm(s.w);
+  sheet.style.height = mm(s.h);
+  sheet.style.backgroundImage = css.image.join(", ");
+  sheet.style.backgroundSize = css.size.join(", ");
+  sheet.style.backgroundPosition = css.position.join(", ");
+  sheet.style.backgroundRepeat = css.repeat.join(", ");
+  sheet.setAttribute("aria-label", describe(s, families));
+
+  el("spacingLabel").textContent = rulingOf(s.ruling).label;
+  el("pagesize").textContent =
+    `@page { size: ${mm(s.w)} ${mm(s.h)}; margin: 0; }`;
+  el("cssout").textContent = css.text;
+
+  const inches = (n) => Math.round((n / MM) * 100) / 100;
+  const ruled = families.filter((f) => f.kind === "lines")
+    .reduce((n, f) => n + runsOf(f, s.w, s.h).length, 0);
+  el("tally").textContent =
+    `${s.w} × ${s.h} mm · ${inches(s.w)} × ${inches(s.h)} in · `
+    + `${ruled} ${ruled === 1 ? "line" : "lines"} · `
+    + `${css.image.length} ${css.image.length === 1 ? "layer" : "layers"}`;
+
+  refit();
+}
+
+function describe(s, families) {
+  const r = rulingOf(s.ruling);
+  const bits = [`${r.name.toLowerCase()} paper`, `${s.sizeName}${s.turned ? " landscape" : ""}`];
+  if (s.ruling !== "blank") bits.push(`${r.label.toLowerCase()} ${s.spacing} mm`);
+  if (s.margin) bits.push(`margin line at ${s.marginAt} mm`);
+  if (s.holes) bits.push("punch holes");
+  return "A sheet of " + bits.join(", ") + ".";
+}
+
+/* Shown at whatever fraction of itself fits the column and the window, with
+   the box the scaling leaves behind sized to match so the page does not grow
+   a scrollbar for a sheet that is not there. The height matters as much as
+   the width: a sheet of A4 is taller than most windows, and a preview you
+   have to scroll to see the bottom of is not a preview of a sheet of paper. */
+function refit() {
+  if (!shown) return;
+  const wide = shown.s.w * PX_PER_MM, tall = shown.s.h * PX_PER_MM;
+  const room = Math.max(120, stage.clientWidth - 40);
+  /* Measured from where the stage actually starts down the page rather than
+     from the window, so the sheet, the tally and the four buttons come out on
+     one screen instead of the sheet alone. On a narrow screen the controls
+     take a whole screen of their own and the stage starts below the fold, so
+     there is no "one screen" to fit and the sheet gets most of one instead —
+     it is going to be scrolled to whatever size it is. */
+  const top = stage.getBoundingClientRect().top + window.scrollY;
+  const below = window.innerHeight - top - 150;
+  const roomTall = below > window.innerHeight * 0.4 ? below : window.innerHeight * 0.62;
+  const k = Math.min(1, room / wide, roomTall / tall);
+  sheet.style.transformOrigin = "top left";
+  sheet.style.transform = `scale(${k})`;
+  fitEl.style.width = `${Math.round(wide * k)}px`;
+  fitEl.style.height = `${Math.round(tall * k)}px`;
+}
+
+function save(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  try { a.click(); } finally { a.remove(); }
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+const stem = () => {
+  const s = shown.s;
+  return `${s.ruling}-${s.size}${s.turned ? "-landscape" : ""}`;
+};
+
+for (const id of ["rulingSel", "spacingIn", "weightIn", "paperCol", "lineCol",
+                  "marginChk", "marginIn", "marginCol", "holesChk", "sizeSel", "turnSel"]) {
+  el(id).addEventListener("input", () => {
+    if (id === "rulingSel") el("spacingIn").value = rulingOf(el("rulingSel").value).spacing;
+    draw();
+  });
+}
+
+el("printBtn").addEventListener("click", () => window.print());
+
+el("svgBtn").addEventListener("click", () => {
+  const text = svgOf(shown.s, shown.families);
+  save(new Blob([text], { type: "image/svg+xml" }), `${stem()}.svg`);
+  say(`Saved ${stem()}.svg — ${(text.length / 1024).toFixed(1)} KB.`);
+});
+
+el("pngBtn").addEventListener("click", async () => {
+  say("Drawing it…");
+  try {
+    const blob = await pngBlob(shown.s, svgOf(shown.s, shown.families), 300);
+    save(blob, `${stem()}.png`);
+    say(`Saved ${stem()}.png — 300 dpi, ${(blob.size / 1024).toFixed(0)} KB.`);
+  } catch (err) {
+    say(`That would not draw: ${err.message}`);
+  }
+});
+
+el("cssBtn").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(shown.css.text);
+    say("The CSS is on the clipboard.");
+  } catch {
+    say("This browser would not let the page use the clipboard — it is printed below.");
+  }
+});
+
+let sizer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(sizer);
+  sizer = setTimeout(refit, 80);
+});
+
+fill();
+el("rulingSel").value = "ruled";
+el("sizeSel").value = "a4";
+draw();
+say("Ruled A4, which is where it starts.");
+
+/* ---------------------------------------------------------------- CLI -- */
+
+const wantOption = (node, value, what) => {
+  const ok = [...node.options].some((o) => o.value === value);
+  if (!ok) {
+    throw new Error(`${what} is one of ${[...node.options].map((o) => o.value).join(", ")}`
+      + ` — not ${value}`);
+  }
+  node.value = value;
+};
+/* A colour input handed something it cannot parse keeps the colour it had
+   and says nothing at all, which from a terminal looks like the flag worked.
+   So it is checked before it goes in rather than read back afterwards. */
+const wantColour = (node, value, what) => {
+  const hex = String(value).trim();
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) {
+    throw new Error(`${what} is a colour written as #rrggbb — not ${value}`);
+  }
+  node.value = hex.toLowerCase();
+};
+const wantNumber = (node, value, what) => {
+  const n = Number(value);
+  const lo = Number(node.min), hi = Number(node.max);
+  if (!Number.isFinite(n) || n < lo || n > hi) {
+    throw new Error(`${what} is a number from ${lo} to ${hi} — not ${value}`);
+  }
+  node.value = String(n);
+};
+
+window.CLI = {
+  page: "lined-paper",
+
+  jobs: {
+    /* The rulings, papers and ready-made colours this page really has, so a
+       terminal is told the same list the boxes are rather than a copy of it
+       kept in Node. */
+    kinds() {
+      return {
+        rulings: RULINGS.map((r) => ({ id: r.id, name: r.name, means: r.label,
+                                       spacing: r.spacing, note: r.note || null })),
+        papers: PAPERS.map((p) => ({ id: p.id, name: p.name, mm: p.mm,
+                                     default: p.id === "a4" })),
+        presets: PRESETS,
+        weight: { min: Number(el("weightIn").min), max: Number(el("weightIn").max),
+                  default: Number(el("weightIn").defaultValue) },
+      };
+    },
+
+    /* The sheet: its measurements, its CSS, and its SVG. The PNG is only
+       drawn when it is asked for, because rasterising it is the one slow
+       thing here and a sweep over spacings should not pay for it. */
+    async paper(o = {}) {
+      /* In the order the boxes themselves work: choosing a ruling moves the
+         spacing to that ruling's own, so a spacing asked for has to go in
+         after it rather than before. */
+      if (o.ruling != null) {
+        wantOption(el("rulingSel"), o.ruling, "the ruling");
+        el("spacingIn").value = rulingOf(o.ruling).spacing;
+      }
+      if (o.spacing != null) wantNumber(el("spacingIn"), o.spacing, "the spacing");
+      if (o.weight != null) wantNumber(el("weightIn"), o.weight, "the line weight");
+      if (o.paper != null) wantOption(el("sizeSel"), o.paper, "the paper");
+      if (o.turn != null) wantOption(el("turnSel"), o.turn, "the orientation");
+      if (o.preset != null) {
+        const p = PRESETS.find((x) => x.name.toLowerCase() === String(o.preset).toLowerCase());
+        if (!p) throw new Error(`the ready-made colours are ${PRESETS.map((x) => x.name).join(", ")}`);
+        el("paperCol").value = p.paper;
+        el("lineCol").value = p.line;
+        el("marginCol").value = p.margin;
+      }
+      if (o.paperColour != null) wantColour(el("paperCol"), o.paperColour, "the paper colour");
+      if (o.lineColour != null) wantColour(el("lineCol"), o.lineColour, "the line colour");
+      if (o.marginColour != null) wantColour(el("marginCol"), o.marginColour, "the margin colour");
+      if (o.margin != null) el("marginChk").checked = !!o.margin;
+      if (o.marginAt != null) wantNumber(el("marginIn"), o.marginAt, "the margin");
+      if (o.holes != null) el("holesChk").checked = !!o.holes;
+
+      draw();
+      const { s, families, css } = shown;
+      const svg = svgOf(s, families);
+      const answer = {
+        ruling: s.ruling, rulingName: rulingOf(s.ruling).name,
+        paper: s.size, paperName: s.sizeName, turned: s.turned,
+        mm: [s.w, s.h],
+        inches: [Math.round((s.w / MM) * 100) / 100, Math.round((s.h / MM) * 100) / 100],
+        spacing: s.spacing, weight: s.width,
+        colours: { paper: s.paperColour, line: s.lineColour, margin: s.marginColour },
+        margin: s.margin ? s.marginAt : null,
+        holes: s.holes,
+        layers: css.image.length,
+        lines: families.filter((f) => f.kind === "lines")
+          .reduce((n, f) => n + runsOf(f, s.w, s.h).length, 0),
+        css: css.text,
+        svg,
+        name: stem(),
+      };
+      if (o.png) {
+        const blob = await pngBlob(s, svg, Number(o.dpi) || 300);
+        answer.bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
+        answer.dpi = Number(o.dpi) || 300;
+      }
+      return answer;
+    },
+  },
+};
+</script>
+</body>
+</html>

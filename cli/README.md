@@ -14,6 +14,7 @@ node cli/run.mjs playlist-to-audio "https://music.youtube.com/playlist?list=OLAK
 node cli/run.mjs uncrop covers/ --left 15%h --out wider/
 node cli/run.mjs discord-compressor clip.webm --out small.webm --res 720 --fps 30
 node cli/run.mjs image-to-poster photo.jpg --across 4 --out wall.pdf
+node cli/run.mjs lined-paper --ruling graph --spacing 4 --out grid.css
 ```
 
 Games are not in this. A game is something you play.
@@ -298,6 +299,17 @@ value lands on 320 and the input says nothing about it. `--max 100` lands on
 slider reads the value back off it and returns *that*, and the tool prints the
 difference when there is one. Echoing the number the caller typed would have
 been wrong on three of those four and unfalsifiable on all of them.
+
+**A colour input handed something it cannot parse keeps the colour it had.**
+No event, no complaint, no `:invalid` &mdash; `el.value = "papyrus"` simply
+does nothing, and the next read gives the old colour back. That is the slider
+trap above with the fix removed: reading the value back afterwards reports the
+*previous* colour as though the flag had worked. So a colour is checked on the
+way in rather than read back on the way out &mdash; `wantColour` in
+`lined-paper.html`, beside `wantOption` and `wantNumber`, throwing with the
+spelling it wanted. Any control that silently keeps its old value wants the
+same treatment; the question to ask of a new one is not "what does it do with
+a bad value" but "can I tell afterwards that it had one".
 
 **A page that reports trouble on screen has not thrown.** `encode()` in
 `image-compressor.html` catches its own errors, puts them in the status line
@@ -627,7 +639,44 @@ to remember that it happened.
       onto `--background` and the answer says so in a sentence rather than
       writing a file with a black square in it.
 
-Seven of the fifty-one pages in the index. The rest are below, grouped by the
+- [x] **`lined-paper.html`** &mdash; `sheet` and `rulings`, with `--ruling
+      --spacing --weight --paper --landscape --preset --paper-colour
+      --line-colour --margin-colour --margin --margin-at --holes --out
+      --format --dpi`.
+
+      ```
+      node cli/run.mjs lined-paper --ruling graph --spacing 4 --out grid.css
+      node cli/run.mjs lined-paper --ruling music --out stave.png --dpi 600
+      ```
+
+      The first whose main output is something to *paste* rather than
+      something to look at, which gives `--out` three endings instead of one:
+      `.css` writes the declarations, `.svg` writes the same sheet as lines
+      in millimetres, `.png` rasterises it at `--dpi`. The ending picks, the
+      way it does everywhere else here; `--format` is only for `--out` a
+      directory, and the two contradicting each other is a sentence.
+
+      With no `--out` you get the sheet's measurements and its CSS printed,
+      which is the page as it opens with the declarations underneath &mdash;
+      so a sweep over `--spacing` costs arithmetic rather than a file a time.
+      A command with no arguments and no flags is the help, as it is for
+      every tool, so the bare run has to be spelled `lined-paper sheet`.
+
+      The rasterising is the one slow part, so it only happens when a PNG is
+      actually being written: `paper` takes a `png` flag rather than always
+      drawing one and throwing it away.
+
+      It is also the first to catch a control going wrong *silently* in a way
+      none of the three traps below covers. A `<input type="color">` handed
+      something it cannot parse keeps the colour it had and says nothing at
+      all, which from a terminal is indistinguishable from the flag working.
+      Reading the value back afterwards &mdash; the fix for a slider &mdash;
+      would have reported the old colour as though it were the new one, so
+      this one is checked on the way in instead: `wantColour` on the page,
+      beside `wantOption` and `wantNumber`, throwing with the spelling it
+      wanted.
+
+Ten of the fifty-eight pages in the index. The rest are below, grouped by the
 shape of the work rather than by where they sit in the hub, because pages of
 the same shape are the same job twice and the second one is an afternoon.
 

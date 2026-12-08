@@ -141,8 +141,8 @@ const json = async (...args) => {
   const got = await run();
   ok("with nothing asked for it lists what has a command line",
     got.code === 0 && ["color-picker", "discord-compressor", "frutiger-orb",
-      "image-compressor", "image-to-poster", "playlist-to-audio", "quote-maker",
-      "ruler", "uncrop"]
+      "image-compressor", "image-to-poster", "lined-paper", "playlist-to-audio",
+      "quote-maker", "ruler", "uncrop"]
       .every((tool) => got.out.includes(tool)),
     got.out.slice(0, 400));
   const help = await run("color-picker", "--help");
@@ -2043,6 +2043,130 @@ const ihdrOf = (file) => {
     }
 
     ok("no page errors from image-to-poster.html", errs.length === 0, errs.join(" | "));
+    await browser.close();
+  }
+}
+
+/* ------------------------------ the same answer as the tab, on paper -- */
+
+/* `lined-paper` is the one tool here whose answer is text rather than a
+   picture, which makes it the easiest to check and the easiest to get wrong
+   in a way nobody notices: a stylesheet that is nearly right still looks like
+   a stylesheet. So the command's CSS is held against three things — the
+   arithmetic of how many rules fit on a sheet, the file the page's own Save
+   buttons write, and the declarations the page prints under the sheet. */
+
+{
+  const sheet = await json("lined-paper", "--ruling", "ruled", "--paper", "a5",
+    "--spacing", "5", "--weight", "0.3");
+
+  ok("the sheet comes back in the millimetres it was asked for",
+    sheet.mm[0] === 148 && sheet.mm[1] === 210, JSON.stringify(sheet.mm));
+  ok("and in inches as well", sheet.inches[0] === 5.83 && sheet.inches[1] === 8.27,
+    JSON.stringify(sheet.inches));
+  /* A rule at the top of the sheet and one every 5 mm after it, so 210 over
+     5 and one more. That is the whole arithmetic, and it is here rather than
+     on the page so that the two can disagree. */
+  ok("with as many rules as 5 mm fits into 210", sheet.lines === Math.floor(210 / 5) + 1,
+    `${sheet.lines} rules`);
+  ok("the CSS is the real declarations, in millimetres",
+    /^width: 148mm;$/m.test(sheet.css)
+    && /repeating-linear-gradient\(180deg, #9ab4d4 0mm 0\.3mm, transparent 0\.3mm 5mm\)/.test(sheet.css),
+    sheet.css);
+  ok("and the SVG draws the same number of lines",
+    (sheet.svg.match(/<line /g) || []).length === sheet.lines,
+    `${(sheet.svg.match(/<line /g) || []).length} lines in the SVG, ${sheet.lines} counted`);
+
+  const names = await json("lined-paper", "rulings");
+  ok("`rulings` is the page's own list rather than a copy",
+    names.rulings.map((r) => r.id).join(" ")
+      === "ruled graph dots isometric handwriting music blank",
+    names.rulings.map((r) => r.id).join(" "));
+  ok("and names a default paper", names.papers.filter((p) => p.default).length === 1
+    && names.papers.find((p) => p.default).id === "a4", "");
+
+  const bad = await run("lined-paper", "--ruling", "tartan");
+  ok("a ruling the page has not got is refused with the ones it has",
+    bad.code !== 0 && /isometric/.test(bad.err) && /music/.test(bad.err),
+    bad.err.trim().slice(0, 140));
+  const noOut = await run("lined-paper", "--dpi", "600");
+  ok("and --dpi with nothing being written says so rather than ignoring it",
+    noOut.code !== 0 && /writing a PNG/.test(noOut.err), noOut.err.trim().slice(0, 140));
+
+  /* The three files. A PNG at 96 dpi is the sheet at CSS pixel size, which
+     is arithmetic a terminal can check without opening anything. */
+  const dir = path.join(WORK, "lined-cli");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const wroteCss = await json("lined-paper", "--ruling", "graph", "--paper", "a5",
+    "--out", path.join(dir, "grid.css"));
+  ok("--out .css writes the declarations and nothing else",
+    fs.readFileSync(path.join(dir, "grid.css"), "utf8").trim() === wroteCss.css.trim(),
+    fs.readFileSync(path.join(dir, "grid.css"), "utf8").slice(0, 60));
+  const wrotePng = await json("lined-paper", "--ruling", "graph", "--paper", "a5",
+    "--out", path.join(dir, "grid.png"), "--dpi", "96");
+  const png = fs.readFileSync(path.join(dir, "grid.png"));
+  ok("--out .png writes a PNG", png.subarray(0, 4).toString("hex") === "89504e47",
+    png.subarray(0, 4).toString("hex"));
+  ok("at the size the resolution says",
+    png.readUInt32BE(16) === Math.round(148 / 25.4 * 96)
+    && png.readUInt32BE(20) === Math.round(210 / 25.4 * 96),
+    `${png.readUInt32BE(16)} × ${png.readUInt32BE(20)}`);
+  ok("and the tool said where it put it", wrotePng.wrote.path === path.join(dir, "grid.png"),
+    wrotePng.wrote ? wrotePng.wrote.path : "nowhere");
+  await json("lined-paper", "--ruling", "music", "--out", dir + path.sep);
+  ok("--out a directory uses the page's own name for the file",
+    fs.existsSync(path.join(dir, "music-a4.svg")), fs.readdirSync(dir).join(", "));
+
+  /* And now the same sheet by hand. */
+  {
+    const browser = await chromium.launch({ executablePath: CHROMIUM_BIN });
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 },
+      acceptDownloads: true });
+    const tab = await ctx.newPage();
+    const errs = [];
+    tab.on("pageerror", (e) => errs.push(e.message));
+    await tab.goto("http://127.0.0.1:8099/lined-paper.html");
+    await tab.waitForFunction(() => window.CLI);
+
+    await tab.selectOption("#rulingSel", "ruled");
+    await tab.fill("#spacingIn", "5");
+    await tab.dispatchEvent("#spacingIn", "input");
+    await tab.fill("#weightIn", "0.3");
+    await tab.dispatchEvent("#weightIn", "input");
+    await tab.selectOption("#sizeSel", "a5");
+
+    const byHand = (await tab.textContent("#cssout")).trim();
+    ok("the CSS printed in the tab is the CSS printed in the terminal",
+      byHand === sheet.css.trim(), `${byHand.slice(0, 70)}  ≠  ${sheet.css.slice(0, 70)}`);
+    const tally = await tab.textContent("#tally");
+    ok("and the tab counts the same rules", tally.includes(`${sheet.lines} lines`),
+      `${tally}  against ${sheet.lines}`);
+
+    /* The file the page's own button writes, against the file --out wrote. A
+       terminal growing its own SVG writer would pass everything above. */
+    await tab.selectOption("#rulingSel", "graph");
+    await tab.selectOption("#sizeSel", "a5");
+    /* The ruling box resets the spacing when it changes and leaves the weight
+       where it was, so the weight is said out loud on both sides rather than
+       assumed — the first run of this check caught exactly that. */
+    await tab.fill("#weightIn", "0.25");
+    await tab.dispatchEvent("#weightIn", "input");
+    const waiting = tab.waitForEvent("download");
+    await tab.click("#svgBtn");
+    const got = await waiting;
+    const here = path.join(dir, "by-hand.svg");
+    await got.saveAs(here);
+    const wroteSvg = await json("lined-paper", "--ruling", "graph", "--paper", "a5",
+      "--weight", "0.25", "--out", path.join(dir, "by-flag.svg"));
+    ok("the tab names the file the terminal named",
+      got.suggestedFilename() === `${wroteSvg.name}.svg`,
+      `${got.suggestedFilename()} against ${wroteSvg.name}.svg`);
+    ok("and the two SVGs are the same sheet, line for line",
+      fs.readFileSync(here, "utf8") === fs.readFileSync(path.join(dir, "by-flag.svg"), "utf8"),
+      "");
+
+    ok("no page errors from lined-paper.html", errs.length === 0, errs.join(" | "));
     await browser.close();
   }
 }

@@ -697,6 +697,43 @@ Suites are named for the page they exercise. The ones worth knowing about:
   answer rather than a count of frames — measured against `Date.now()` on the
   node side. Both are reloaded mid-run, because a reload that stops the clock
   is the bug a person notices first.
+- **`test-lined.mjs`** — the lined paper, which is three drawings of one
+  ruling and so is almost all measured off pixels. The stylesheet goes onto a
+  bare element at 1:1, the SVG is rasterised beside it at the same size, and
+  the two pictures are held against each other row by row, column by column
+  and by how much ink is on them. That comparison is the only reason anybody
+  knew the SVG was a line short at the top edge and half a line-width off
+  everywhere else: the page looked right, the tally looked right, and the
+  saved file quietly disagreed with both by one. The cause was a length
+  computed the long way round through `sin(180°)`, which comes to
+  210.000000000000009 mm on a 210 mm sheet and pushes the first rule off the
+  edge.
+
+  Two things in the measuring were learnt the hard way and are worth copying.
+  The paper's colour is the commonest colour on the sheet rather than a
+  sample taken somewhere that looked blank — at 5 mm spacing the spot picked
+  landed *on a rule*, so every rule read as paper and every gap read as ink,
+  and the suite cheerfully reported half as many lines twice as far apart.
+  And a millimetre is not a whole number of pixels, so the outermost row and
+  column of a 148 mm sheet are part paper and part the page behind them: one
+  pixel of border, trimmed, or every blank sheet has a line down the edge of
+  it.
+
+  Two thresholds, because a rule is three quarters of a row inked and a line
+  of dots or dashes is a twelfth. The second is what tells a dashed middle
+  from a solid one on handwriting paper, and it is the only way to measure a
+  dot grid's pitch at all — a grid spaced wrong one way passes everything
+  else on the page.
+
+  And then it prints, because that is what a sheet of paper is for and
+  nothing else stands in for it. `page.pdf` with `preferCSSPageSize`, then
+  `pdfinfo` for the paper and `pdftoppm` to put the printed page back
+  through the same measuring — one page, the size the `@page` rule claimed,
+  and the rules really 10 mm apart on it. A sheet left scaled on its way to
+  the printer comes out with nothing on it at all, and only this notices.
+  Both tools are looked for and the block stands down when they are not
+  there, the way `test-cli.mjs` does.
+
 - **`test-ruler.mjs`** — the true-size rule, where everything rests on one
   number: how many of the page's pixels go to the inch. So the ticks are read
   back off the canvas rather than out of the plan that drew them — a plan
