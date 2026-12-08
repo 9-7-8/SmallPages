@@ -725,6 +725,25 @@ Suites are named for the page they exercise. The ones worth knowing about:
   dot grid's pitch at all — a grid spaced wrong one way passes everything
   else on the page.
 
+  The one it did not have, until somebody looked at it: every check in it
+  used a heavier line than the page opens with, because a heavier line is
+  easier to measure, and so none of them noticed that a quarter-millimetre
+  rule — 0.945 of a pixel on an ordinary screen — was being dropped five
+  times in thirty. A repeating gradient left to size itself is rasterised in
+  one go across the whole element and point-sampled, so the paper came out
+  with the ruling worn off in bands; sized to one period and repeated, every
+  line is there. There is now a block at the default weight, at one device
+  pixel to the CSS pixel, that asks both that the lines are all drawn and
+  that the gaps between them are all the same — the second is what the bug
+  breaks loudest, 27 px then 53 then 27.
+
+  Then the settings, which are behind a gear and not on the paper: that it
+  opens shut, that the gear works both ways, that Escape and a press on the
+  paper close it, that the focus goes in and comes back, and that the gear
+  is never buried under the panel it opened — read off `elementFromPoint`
+  rather than off the z-indexes, since what matters is whether a press lands
+  on it.
+
   And then it prints, because that is what a sheet of paper is for and
   nothing else stands in for it. `page.pdf` with `preferCSSPageSize`, then
   `pdfinfo` for the paper and `pdftoppm` to put the printed page back

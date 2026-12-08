@@ -14,31 +14,88 @@
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
-  /* Layout and sizing, and one deliberate exception that is the whole page.
-     Every other page here declares no colour and takes the lot from
-     theme.css; this one is a picture of paper, and paper is a colour. So the
-     sheet has two of its own and the ruling has a third, and all three are
-     controls rather than styling: they live in the script beside the rest of
-     the ruling and arrive here as custom properties set on the sheet. The
-     chrome around it is untouched, which is why the page is dark and the
-     paper on it is white — the dark is this repository, and the white is the
+  /* Layout, and the one deliberate exception that is the whole page. Every
+     other page here declares no colour and takes the lot from theme.css;
+     this one is a picture of paper, and paper is a colour. So the paper has
+     one, the ruling has a second and the margin line a third, and all three
+     are controls rather than styling: they live in the script beside the
+     rest of the ruling and are set on the sheet from there.
+
+     Two more are declared outright, and only two. The gear has its own dark
+     disc and pale ring because it has to be found against whatever the paper
+     has been set to, and the theme's colours are a guess about a dark page
+     rather than about somebody's cream notepaper. The dimming behind the
+     settings is the same argument. Everything inside the settings is the
+     theme's, untouched, because that part is this repository rather than the
      thing being made. hex-clock.html is the only other page that breaks the
      rule, for the same reason, and says so in the same place. */
 
-  body { margin: 0; padding: 2.6rem 1.5rem 5rem; min-height: 100vh; }
-  main { max-width: 1120px; margin: 0 auto; }
+  html, body { height: 100%; }
+  body { margin: 0; overflow: hidden; }
 
-  h1 { margin-bottom: 0.4rem; }
-  p.lede { margin: 0 0 1.8rem; max-width: 56ch; }
+  /* ------------------------------------------------------------ the paper -- */
 
-  .work { display: grid; gap: 1.6rem; align-items: start; }
-  /* minmax(0, 1fr) rather than 1fr, and min-width on the children: a grid
-     column's automatic minimum is its content, and the content here is a
-     sheet of A4 at its own size, so a plain 1fr let the column grow to 794
-     pixels and pushed the whole page sideways instead of scaling the sheet
-     down into it. */
-  .work > * { min-width: 0; }
-  @media (min-width: 900px) { .work { grid-template-columns: 22rem minmax(0, 1fr); } }
+  /* The window is the sheet. The ruling is drawn at its real size — a 7.1 mm
+     rule is 7.1 mm — and simply carries on past where a sheet of A4 would
+     stop, which is what makes this paper rather than a picture of a sheet of
+     paper. The size in the settings is what gets printed and saved. */
+  .paper { position: fixed; inset: 0; z-index: 0; }
+
+  /* ------------------------------------------------------------- the gear -- */
+
+  .gear {
+    position: fixed; left: 1.1rem; bottom: 1.1rem; z-index: 5;
+    width: 3rem; height: 3rem; padding: 0; border-radius: 50%;
+    display: grid; place-items: center; cursor: pointer;
+    /* Its own colours, because it has to be seen against whatever the paper
+       has been set to — a dark disc with a pale ring reads on both. */
+    background: #1c1f24; color: #e9ecf1;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+    transition: background 0.16s ease;
+  }
+  .gear:hover { background: #262b31; }
+  /* The theme's own focus ring, one step out, because the gear is a circle
+     sitting on paper and a one-pixel line at two pixels' offset disappears
+     into it. */
+  .gear:focus-visible { outline: 2px solid var(--neon); outline-offset: 3px; }
+  .gear svg {
+    width: 1.45rem; height: 1.45rem; display: block;
+    transition: transform 0.2s ease;
+  }
+  .gear[aria-expanded="true"] svg { transform: rotate(60deg); }
+
+  .sr {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+
+  /* ------------------------------------------------------- the settings -- */
+
+  .scrim { position: fixed; inset: 0; z-index: 3; background: rgba(0, 0, 0, 0.4); }
+
+  /* A card that stops short of the gear rather than covering it, so the
+     press that opened the settings is always there to close them again and
+     nothing in the panel ever slides underneath it. */
+  .panel {
+    position: fixed; left: 0.9rem; bottom: 5.4rem; top: 0.9rem; z-index: 4;
+    width: min(26rem, calc(100vw - 1.8rem));
+    overflow: auto; overscroll-behavior: contain;
+    padding: 1.3rem;
+    background: var(--surface, #15181c);
+    border: 1px solid var(--line-soft);
+    box-shadow: 0 8px 40px rgba(0, 0, 0, 0.55);
+    animation: rise 0.16s ease-out;
+  }
+  @keyframes rise { from { transform: translateY(10px); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    .panel { animation: none; }
+    .gear, .gear svg { transition: none; }
+  }
+
+  .panel .home { position: static; display: inline-block; margin-bottom: 1rem; }
+  .panel h1 { font-size: 1.5rem; margin: 0 0 0.3rem; }
+  .panel p.lede { margin: 0 0 1.5rem; font-size: 0.86rem; }
 
   .knobs { display: grid; gap: 1rem; }
   .knobs .row { display: grid; gap: 0.75rem; grid-template-columns: 1fr 1fr; }
@@ -53,159 +110,147 @@
   .knobs .swatches { display: flex; gap: 0.4rem; flex-wrap: wrap; }
   .knobs .swatches button { font-size: 0.7rem; padding: 0.3rem 0.6rem; }
 
-  /* ------------------------------------------------------------ the sheet -- */
-
-  .stage {
-    display: grid; place-items: start center; padding: 1.2rem;
-    background: var(--sunken); border: 1px solid var(--line-soft);
-    overflow: auto;
-  }
-  /* The box is in millimetres and then scaled to fit, so what is on screen is
-     the same geometry the print and the saved files use rather than a second
-     drawing of it at screen size. */
-  .fit { transform-origin: top center; }
-  .sheet {
-    background-color: var(--paper);
-    box-shadow: 0 1px 24px rgba(0, 0, 0, 0.55);
-    position: relative;
-  }
-
   .tally {
-    display: flex; gap: 1.1rem; flex-wrap: wrap; margin-top: 0.9rem;
-    font-size: 0.74rem; color: var(--text-faint); font-family: var(--mono);
+    margin-top: 1.1rem; font-size: 0.72rem; color: var(--text-faint);
+    font-family: var(--mono); line-height: 1.7;
   }
-  .acts { display: flex; gap: 0.7rem; flex-wrap: wrap; margin-top: 1rem; }
+  .acts { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.9rem; }
+  .acts button { font-size: 0.8rem; }
+
+  p.status { min-height: 1.4em; margin: 0.8rem 0 0; font-size: 0.82rem; }
 
   .cssout {
-    margin-top: 1rem; font-family: var(--mono); font-size: 0.7rem;
+    margin-top: 0.9rem; font-family: var(--mono); font-size: 0.68rem;
     white-space: pre-wrap; word-break: break-all; color: var(--text-dim);
     background: var(--sunken); border: 1px solid var(--line-soft);
-    padding: 0.8rem; max-height: 11rem; overflow: auto;
+    padding: 0.7rem; max-height: 10rem; overflow: auto;
   }
 
-  p.status { min-height: 1.4em; margin: 0.8rem 0 0; }
+  .notes { margin-top: 2rem; display: grid; gap: 1rem; }
+  .notes h2 { margin-top: 0; font-size: 1rem; }
+  .notes p { font-size: 0.8rem; }
 
-  .notes { margin-top: 2.6rem; display: grid; gap: 1.2rem; }
-  @media (min-width: 760px) { .notes { grid-template-columns: 1fr 1fr; } }
-  .notes h2 { margin-top: 0; }
+  /* ---------------------------------------------------------- printing -- */
 
-  /* Printing is the point of a sheet of paper, so the page gets out of the
-     way entirely and the sheet goes down at its own size, with the scaling
-     that fits it to the screen turned off and the `@page` rule the script
-     writes giving the printer the same measurements. */
+  /* A second sheet, at the chosen paper's real size, which is never drawn
+     until the printer asks for it. The one on screen is the window and has
+     no size of its own to print, so it cannot be the one that goes down. */
+  .printing { display: none; }
   @media print {
-    body { padding: 0; background: #fff; }
-    .home, h1, p.lede, .knobs, .tally, .acts, .cssout, .notes, p.status { display: none !important; }
-    .work, main { display: block; max-width: none; }
-    .stage { padding: 0; border: 0; background: none; overflow: visible; }
-    .fit { transform: none !important; width: auto !important; height: auto !important; }
-    .sheet { box-shadow: none; transform: none !important; }
+    body { overflow: visible; background: #fff; }
+    .paper, .gear, .scrim, .panel { display: none !important; }
+    .printing { display: block !important; }
   }
-
-  @media (max-width: 480px) { body { padding: 1.6rem 0.75rem 3rem; } }
 </style>
 <style id="pagesize"></style>
 </head>
 <body>
-  <a class="home" href="index.html">&larr; index</a>
+  <div class="paper" id="sheet" role="img" aria-label="A sheet of ruled paper"></div>
 
-  <main>
+  <button class="gear" type="button" id="gearBtn" aria-expanded="false" aria-controls="panel">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-linecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="7" stroke-width="2.6"/>
+      <circle cx="12" cy="12" r="2.4" stroke-width="1.5"/>
+      <path stroke-width="2.6" d="M12 1.9v2M12 20.1v2M22.1 12h-2M3.9 12h-2
+        M19.14 4.86 17.73 6.27M6.27 17.73 4.86 19.14
+        M19.14 19.14 17.73 17.73M6.27 6.27 4.86 4.86"/>
+    </svg>
+    <span class="sr">Settings</span>
+  </button>
+
+  <div class="scrim" id="scrim" hidden></div>
+
+  <section class="panel" id="panel" role="dialog" aria-label="Paper settings" hidden>
+    <a class="home" href="index.html">&larr; index</a>
     <h1>Lined Paper</h1>
-    <p class="lede">A sheet of ruled paper, drawn by the stylesheet rather than fetched as a
-    picture. Set the ruling and the spacing and the colours, then print it, save it, or take
-    the CSS and put the paper behind something of your own.</p>
+    <p class="lede">The window is the paper, ruled at its real size by the stylesheet. Set it
+    however you like, then print it, save it, or take the CSS and put the paper behind
+    something of your own.</p>
 
-    <div class="work">
-      <div class="card knobs">
+    <div class="knobs">
+      <div class="field">
+        <label for="rulingSel">Ruling</label>
+        <select id="rulingSel"></select>
+      </div>
+
+      <div class="row">
         <div class="field">
-          <label for="rulingSel">Ruling</label>
-          <select id="rulingSel"></select>
+          <label for="spacingIn" id="spacingLabel">Line spacing</label>
+          <input type="number" id="spacingIn" min="1" max="40" step="0.05" value="7.1"
+                 list="spacings">
+          <datalist id="spacings">
+            <option value="8.7">Wide ruled</option>
+            <option value="7.1">College ruled</option>
+            <option value="6.35">Narrow ruled</option>
+          </datalist>
         </div>
-
-        <div class="row">
-          <div class="field">
-            <label for="spacingIn" id="spacingLabel">Line spacing</label>
-            <input type="number" id="spacingIn" min="1" max="40" step="0.05" value="7.1"
-                   list="spacings">
-            <datalist id="spacings">
-              <option value="8.7">Wide ruled</option>
-              <option value="7.1">College ruled</option>
-              <option value="6.35">Narrow ruled</option>
-            </datalist>
-          </div>
-          <div class="field">
-            <label for="weightIn">Line weight</label>
-            <input type="number" id="weightIn" min="0.05" max="2" step="0.05" value="0.25">
-          </div>
-        </div>
-
-        <div class="row">
-          <div class="field">
-            <label for="paperCol">Paper</label>
-            <input type="color" id="paperCol" value="#fffefa">
-          </div>
-          <div class="field">
-            <label for="lineCol">Lines</label>
-            <input type="color" id="lineCol" value="#9ab4d4">
-          </div>
-        </div>
-
         <div class="field">
-          <label>Ready-made</label>
-          <div class="swatches" id="presets"></div>
-        </div>
-
-        <div class="checks">
-          <label><input type="checkbox" id="marginChk"> Margin line</label>
-          <label><input type="checkbox" id="holesChk"> Punch holes</label>
-        </div>
-
-        <div class="row">
-          <div class="field">
-            <label for="marginIn">Margin at</label>
-            <input type="number" id="marginIn" min="5" max="120" step="1" value="32">
-          </div>
-          <div class="field">
-            <label for="marginCol">Margin line</label>
-            <input type="color" id="marginCol" value="#e4737c">
-          </div>
-        </div>
-
-        <div class="row">
-          <div class="field">
-            <label for="sizeSel">Paper size</label>
-            <select id="sizeSel"></select>
-          </div>
-          <div class="field">
-            <label for="turnSel">The way round</label>
-            <select id="turnSel">
-              <option value="portrait">Portrait</option>
-              <option value="landscape">Landscape</option>
-            </select>
-          </div>
+          <label for="weightIn">Line weight</label>
+          <input type="number" id="weightIn" min="0.05" max="2" step="0.05" value="0.25">
         </div>
       </div>
 
-      <div>
-        <div class="stage" id="stage">
-          <div class="fit" id="fit">
-            <div class="sheet" id="sheet" role="img" aria-label="A sheet of ruled paper"></div>
-          </div>
+      <div class="row">
+        <div class="field">
+          <label for="paperCol">Paper</label>
+          <input type="color" id="paperCol" value="#fffefa">
         </div>
-        <div class="tally" id="tally"></div>
-        <div class="acts">
-          <button type="button" id="printBtn">Print it</button>
-          <button type="button" id="pngBtn" class="ghost">Save PNG</button>
-          <button type="button" id="svgBtn" class="ghost">Save SVG</button>
-          <button type="button" id="cssBtn" class="ghost">Copy the CSS</button>
+        <div class="field">
+          <label for="lineCol">Lines</label>
+          <input type="color" id="lineCol" value="#9ab4d4">
         </div>
-        <p class="status" id="say"></p>
-        <div class="cssout" id="cssout"></div>
+      </div>
+
+      <div class="field">
+        <label>Ready-made</label>
+        <div class="swatches" id="presets"></div>
+      </div>
+
+      <div class="checks">
+        <label><input type="checkbox" id="marginChk"> Margin line</label>
+        <label><input type="checkbox" id="holesChk"> Punch holes</label>
+      </div>
+
+      <div class="row">
+        <div class="field">
+          <label for="marginIn">Margin at</label>
+          <input type="number" id="marginIn" min="5" max="120" step="1" value="32">
+        </div>
+        <div class="field">
+          <label for="marginCol">Margin line</label>
+          <input type="color" id="marginCol" value="#e4737c">
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="field">
+          <label for="sizeSel">Paper, to print</label>
+          <select id="sizeSel"></select>
+        </div>
+        <div class="field">
+          <label for="turnSel">The way round</label>
+          <select id="turnSel">
+            <option value="portrait">Portrait</option>
+            <option value="landscape">Landscape</option>
+          </select>
+        </div>
       </div>
     </div>
 
+    <div class="tally" id="tally"></div>
+
+    <div class="acts">
+      <button type="button" id="printBtn">Print it</button>
+      <button type="button" id="pngBtn" class="ghost">Save PNG</button>
+      <button type="button" id="svgBtn" class="ghost">Save SVG</button>
+      <button type="button" id="cssBtn" class="ghost">Copy the CSS</button>
+    </div>
+    <p class="status" id="say"></p>
+    <div class="cssout" id="cssout"></div>
+
     <div class="notes">
-      <section class="card">
+      <section>
         <h2>How it goes</h2>
         <p>Every ruling here is a handful of repeating gradients and nothing else. A rule is a
         stripe repeated down the sheet; squared paper is that twice, once each way; dots are one
@@ -214,42 +259,41 @@
         tiled like a grid of dots rather than ruled &mdash; which is what the dashed middle of
         the handwriting ruling is, a row of very wide dots. A stave is the one that shows what
         a gradient can really do: five lines and a gap all inside a single repeat, so one
-        declaration draws the whole page of music.</p>
-        <p>Everything is set in <b>millimetres</b>, which is what makes the sheet come out of a
-        printer the size it says it is. A browser reckons a millimetre at 96 dots to the
-        inch, so on screen it is only roughly right &mdash; a 4&nbsp;mm square may measure 3 or
-        5 against a real rule, depending on the screen. A quarter-millimetre rule is also less
-        than a whole pixel there, so the preview thickens some lines and thins others; that is
-        the screen, not the sheet. Printed, saved as SVG, or saved as PNG at a stated
-        resolution, it is exact.</p>
-        <p><b>Copy the CSS</b> gives you the real declarations, the same ones this page is
-        using to draw the sheet beside it &mdash; not a description of them. Paste it onto any
-        element and that element is the paper. The SVG and the PNG are built from the same
-        measurements, so all three agree by construction rather than by being checked against
-        each other.</p>
+        declaration draws a whole page of music.</p>
+        <p>Everything is set in <b>millimetres</b>, which is what makes a printed sheet the size
+        it says it is. A browser reckons a millimetre at 96 dots to the inch, so on screen it is
+        only roughly right &mdash; a 4&nbsp;mm square may measure 3 or 5 against a real rule,
+        depending on the screen. Printed, saved as SVG, or saved as PNG at a stated resolution,
+        it is exact.</p>
+        <p><b>Copy the CSS</b> gives you the real declarations, the same ones drawing the paper
+        behind this panel &mdash; not a description of them. Paste them onto any element and
+        that element is the paper. The SVG and the PNG are built from the same measurements, so
+        all three agree by construction rather than by being checked against each other.</p>
       </section>
-      <section class="card">
+      <section>
         <h2>What it is not</h2>
-        <p>It is not somewhere to write. There is no text on this page and nowhere to put any;
-        it makes the paper and stops there. <a href="blank-page.html">Blank Page</a> is the one
-        to write on, and it keeps what you type.</p>
-        <p><b>The dark is the page and the white is the paper.</b> Pages here declare no
-        colour and take the theme's; this one declares three, because what it is showing you
-        <em>is</em> a colour. <a href="hex-clock.html">Hex Clock</a> is the only other one that
-        breaks the rule, and for the same reason. The sheet opens white because paper is white; there is
-        a <em>Night</em> preset beside it, and both colours are yours to set outright.</p>
+        <p>It is not somewhere to write. There is nowhere to put any text; it makes the paper
+        and stops there. <a href="blank-page.html">Blank Page</a> is the one to write on, and it
+        keeps what you type.</p>
+        <p>The window has no edges, so the ruling runs on past where a sheet would end. The
+        <b>paper size</b> is for the printer and the saved files: that is what decides where the
+        margin line and the punch holes fall, and how much of a sheet you are looking at.</p>
+        <p><b>The paper is the page.</b> Pages here declare no colour and take the theme's; this
+        one declares three, because what it is showing you <em>is</em> a colour.
+        <a href="hex-clock.html">Hex Clock</a> is the only other one that breaks the rule, and
+        for the same reason.</p>
         <p>The punch holes are drawn rather than cut. They go where a punch would put them
         &mdash; four at 80&nbsp;mm on the A series, three at 4&frac14; inches on the American
         sizes, and fewer when the sheet is too short for the whole set &mdash; but that only
         matters if you are printing onto paper that already has them, and then they will not
         line up with anybody's binder unless the page is printed at exactly 100%, which most
         print dialogues do not open at.</p>
-        <p>A ruling is a pattern and knows nothing about where a page ends. Lines run to the
-        edge of the sheet rather than stopping at a margin, because that is what ruled paper
-        does; if you want a border, the margin line is the only one here.</p>
       </section>
     </div>
-  </main>
+  </section>
+
+  <div class="printing" id="printSheet" aria-hidden="true"></div>
+
 <script>
 "use strict";
 
@@ -410,6 +454,26 @@ function stopsOf(f) {
   return out;
 }
 
+/* The smallest box a family repeats inside: one period measured along each
+   axis. For flat lines that is the whole width by one period down, for
+   upright ones one period across by the whole height, and for an angled
+   family a little parallelogram-shaped box two periods wide and one and a
+   sixth tall.
+
+   This is not tidiness. Left to size itself, a repeating gradient is
+   rasterised once across the whole element — forty-odd stripes into one
+   image — and on a screen at one device pixel to the CSS pixel a
+   quarter-millimetre rule is under a pixel wide and five of thirty lines
+   simply are not drawn. Sized to one tile the browser draws the tile once
+   and repeats it, and all thirty are there, evenly. Measured, both ways,
+   before this was changed. */
+function tileOf(f, s) {
+  const rad = (f.phi * Math.PI) / 180;
+  const nx = Math.abs(Math.sin(rad)), ny = Math.abs(Math.cos(rad));
+  return [nx < 1e-9 ? "100%" : mm(f.period / nx),
+          ny < 1e-9 ? "100%" : mm(f.period / ny)];
+}
+
 function cssOf(s, families) {
   const image = [], size = [], position = [], repeat = [];
   const push = (i, z, p, r) => { image.push(i); size.push(z); position.push(p); repeat.push(r); };
@@ -418,7 +482,7 @@ function cssOf(s, families) {
     if (f.kind === "lines") {
       const slid = { ...f, marks: slide(f) };
       push(`repeating-linear-gradient(${180 - f.phi}deg, ${stopsOf(slid).join(", ")})`,
-           "auto", "0 0", "repeat");
+           tileOf(f, s).join(" "), "0 0", "repeat");
     } else if (f.kind === "dots") {
       push(`radial-gradient(${mm(f.rx)} ${mm(f.ry)} at center, `
            + `${f.colour} 0 100%, transparent 100%)`,
@@ -429,10 +493,15 @@ function cssOf(s, families) {
            f.axis === "x" ? `${mm(f.width)} 100%` : `100% ${mm(f.width)}`,
            f.axis === "x" ? `${mm(f.at)} 0` : `0 ${mm(f.at)}`, "no-repeat");
     } else if (f.kind === "ring") {
+      /* A tile the size of the hole rather than a gradient the size of the
+         sheet with a 3 mm circle somewhere in it — the same argument as
+         `tileOf`, and the same reason: a browser rasterising the whole
+         element to draw one small ring draws it worse. */
       const inner = Math.max(0, f.r - f.width);
-      push(`radial-gradient(circle at ${mm(f.x)} ${mm(f.y)}, ${f.fill} 0 ${mm(inner)}, `
+      push(`radial-gradient(circle at center, ${f.fill} 0 ${mm(inner)}, `
            + `${f.colour} ${mm(inner)} ${mm(f.r)}, transparent ${mm(f.r)})`,
-           "auto", "0 0", "no-repeat");
+           `${mm(f.r * 2)} ${mm(f.r * 2)}`,
+           `${mm(f.x - f.r)} ${mm(f.y - f.r)}`, "no-repeat");
     }
   }
 
@@ -459,16 +528,23 @@ function runsOf(f, w, h) {
   const rad = (f.phi * Math.PI) / 180;
   const nx = Math.sin(rad), ny = Math.cos(rad);        // across the lines
   const ux = Math.cos(rad), uy = -Math.sin(rad);       // along them
-  /* How far the box reaches along that normal, written as |w·nx| + |h·ny|
-     rather than through the gradient's own angle. The two are the same
-     number in arithmetic and not in a computer: going the long way made a
-     flat family come out 210.000000000000009 mm tall on a 210 mm sheet, and
-     that hair of a millimetre pushed the first line off the top edge, so the
-     SVG drew 29 rules where the stylesheet drew 30. The epsilon below is the
-     same complaint at the other end — a line landing exactly on a corner is
-     in, not out. */
-  const length = Math.abs(w * nx) + Math.abs(h * ny);
-  const phase = (w / 2) * nx + (h / 2) * ny - length / 2;
+
+  /* No phase. A gradient measures its stops from the start of its own
+     gradient line, which is a half-length back from the middle of the box it
+     is painted in — so where the first stripe lands depends on the box. The
+     box here is the tile `tileOf` works out, one period along each axis, and
+     a half-length back from the middle of *that* comes to a whole number of
+     periods every time. Nought, or minus one period where the normal points
+     the other way, which is the same set of lines. So the marks fall where
+     they say they do and there is nothing to carry.
+
+     It was not always so. The box used to be the whole sheet, and the
+     half-length was worked out the long way round through the gradient's own
+     angle: `|w·sin(180−φ)| + |h·cos(180−φ)|`, which on a flat family and a
+     210 mm sheet comes to 210.000000000000009 mm. That hair of a millimetre
+     pushed the first rule off the top edge, so the SVG drew 29 lines where
+     the stylesheet drew 30. The epsilon below is the same complaint at the
+     other end — a line landing exactly on a corner is in, not out. */
 
   let lo = Infinity, hi = -Infinity;
   for (const [x, y] of [[0, 0], [w, 0], [0, h], [w, h]]) {
@@ -480,7 +556,7 @@ function runsOf(f, w, h) {
   const reach = w + h;
   const out = [];
   for (const mark of slide(f)) {
-    const base = mark + phase;
+    const base = mark;
     for (let k = Math.ceil((lo - base - eps) / f.period);
          k <= Math.floor((hi - base + eps) / f.period); k++) {
       /* A gradient stop runs from the mark to mark-plus-width; an SVG stroke
@@ -555,8 +631,8 @@ async function pngBlob(s, svgText, dpi) {
 
 /* ------------------------------------------------------------ the page -- */
 
-const stage = el("stage"), fitEl = el("fit"), sheet = el("sheet");
-const PX_PER_MM = 96 / MM;
+const sheet = el("sheet"), paperOut = el("printSheet");
+const gear = el("gearBtn"), panel = el("panel"), scrim = el("scrim");
 let shown = null;
 
 function say(t) { el("say").textContent = t; }
@@ -596,13 +672,18 @@ function draw() {
   const css = cssOf(s, families);
   shown = { s, families, css };
 
-  sheet.style.setProperty("--paper", s.paperColour);
-  sheet.style.width = mm(s.w);
-  sheet.style.height = mm(s.h);
-  sheet.style.backgroundImage = css.image.join(", ");
-  sheet.style.backgroundSize = css.size.join(", ");
-  sheet.style.backgroundPosition = css.position.join(", ");
-  sheet.style.backgroundRepeat = css.repeat.join(", ");
+  /* Both sheets get the same layers from the same place. The difference is
+     the size: the one on screen is the window, and the one that prints is
+     the paper. */
+  for (const node of [sheet, paperOut]) {
+    node.style.backgroundColor = s.paperColour;
+    node.style.backgroundImage = css.image.join(", ");
+    node.style.backgroundSize = css.size.join(", ");
+    node.style.backgroundPosition = css.position.join(", ");
+    node.style.backgroundRepeat = css.repeat.join(", ");
+  }
+  paperOut.style.width = mm(s.w);
+  paperOut.style.height = mm(s.h);
   sheet.setAttribute("aria-label", describe(s, families));
 
   el("spacingLabel").textContent = rulingOf(s.ruling).label;
@@ -617,8 +698,6 @@ function draw() {
     `${s.w} × ${s.h} mm · ${inches(s.w)} × ${inches(s.h)} in · `
     + `${ruled} ${ruled === 1 ? "line" : "lines"} · `
     + `${css.image.length} ${css.image.length === 1 ? "layer" : "layers"}`;
-
-  refit();
 }
 
 function describe(s, families) {
@@ -630,30 +709,32 @@ function describe(s, families) {
   return "A sheet of " + bits.join(", ") + ".";
 }
 
-/* Shown at whatever fraction of itself fits the column and the window, with
-   the box the scaling leaves behind sized to match so the page does not grow
-   a scrollbar for a sheet that is not there. The height matters as much as
-   the width: a sheet of A4 is taller than most windows, and a preview you
-   have to scroll to see the bottom of is not a preview of a sheet of paper. */
-function refit() {
-  if (!shown) return;
-  const wide = shown.s.w * PX_PER_MM, tall = shown.s.h * PX_PER_MM;
-  const room = Math.max(120, stage.clientWidth - 40);
-  /* Measured from where the stage actually starts down the page rather than
-     from the window, so the sheet, the tally and the four buttons come out on
-     one screen instead of the sheet alone. On a narrow screen the controls
-     take a whole screen of their own and the stage starts below the fold, so
-     there is no "one screen" to fit and the sheet gets most of one instead —
-     it is going to be scrolled to whatever size it is. */
-  const top = stage.getBoundingClientRect().top + window.scrollY;
-  const below = window.innerHeight - top - 150;
-  const roomTall = below > window.innerHeight * 0.4 ? below : window.innerHeight * 0.62;
-  const k = Math.min(1, room / wide, roomTall / tall);
-  sheet.style.transformOrigin = "top left";
-  sheet.style.transform = `scale(${k})`;
-  fitEl.style.width = `${Math.round(wide * k)}px`;
-  fitEl.style.height = `${Math.round(tall * k)}px`;
+/* ------------------------------------------------------------ the gear -- */
+
+/* The paper is the page, so the settings are not on it. They come up from
+   the corner the gear is in, and the gear is left on top of them so the same
+   press that opened them closes them again. Escape does too, and so does the
+   paper itself, which is the thing most people try first. */
+function showPanel(open) {
+  panel.hidden = !open;
+  scrim.hidden = !open;
+  gear.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) {
+    panel.scrollTop = 0;
+    el("rulingSel").focus({ preventScroll: true });
+  } else {
+    gear.focus({ preventScroll: true });
+  }
 }
+
+gear.addEventListener("click", () => showPanel(panel.hidden));
+scrim.addEventListener("click", () => showPanel(false));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !panel.hidden) {
+    e.preventDefault();
+    showPanel(false);
+  }
+});
 
 function save(blob, name) {
   const url = URL.createObjectURL(blob);
@@ -704,12 +785,6 @@ el("cssBtn").addEventListener("click", async () => {
   } catch {
     say("This browser would not let the page use the clipboard — it is printed below.");
   }
-});
-
-let sizer = null;
-window.addEventListener("resize", () => {
-  clearTimeout(sizer);
-  sizer = setTimeout(refit, 80);
 });
 
 fill();

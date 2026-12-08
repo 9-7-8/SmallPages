@@ -27,6 +27,14 @@ await page.waitForFunction(() => window.CLI && document.getElementById('tally').
 const ask = (o) => page.evaluate(o => window.CLI.jobs.paper(o), o);
 const PX = 96 / 25.4;
 
+/* The controls live behind the gear, so anything that reaches for one has to
+   open it first. Reading a value does not — a hidden input still has one —
+   which is the difference between the two kinds of check below. */
+const openPanel = async () => {
+  if (await page.isHidden('#panel')) await page.click('#gearBtn');
+  await page.waitForSelector('#panel', { state: 'visible' });
+};
+
 /* ---- measuring a sheet ------------------------------------------------- */
 
 /* Put a picture on the page, screenshot it, and read the pixels back through
@@ -147,20 +155,82 @@ async function svgShot(svg, mm) {
      (await page.textContent('#pagesize')).includes('size: 210mm 297mm'),
      await page.textContent('#pagesize'));
 
-  /* The declarations printed under the sheet are the ones drawing the sheet
-     beside them. Prose claiming that is cheap; this is the check. */
-  const live = await page.$eval('#sheet', n => getComputedStyle(n).backgroundImage);
+  /* The declarations in the panel are the ones drawing the paper behind it.
+     Prose claiming that is cheap; this is the check. Every layer, not just
+     the image: a size or a position quietly different would be a different
+     sheet. Only the width and the height are allowed to differ, because the
+     paper on screen is the window and the one in the CSS is a sheet. */
+  const PARTS = ['backgroundImage', 'backgroundSize', 'backgroundPosition',
+                 'backgroundRepeat', 'backgroundColor'];
+  const live = await page.$eval('#sheet', (n, PARTS) => {
+    const c = getComputedStyle(n);
+    return PARTS.map(k => c[k]);
+  }, PARTS);
   const shown = await page.$eval('#cssout', n => n.textContent);
-  const made = await page.evaluate((css) => {
+  const made = await page.evaluate(({ css, PARTS }) => {
     const d = document.createElement('div');
     d.setAttribute('style', css);
     document.body.appendChild(d);
-    const got = getComputedStyle(d).backgroundImage;
+    const c = getComputedStyle(d);
+    const got = PARTS.map(k => c[k]);
     d.remove();
     return got;
-  }, shown);
-  ok('the CSS printed below is the CSS drawing the sheet above', live === made,
-     live.slice(0, 80) + ' ||| ' + made.slice(0, 80));
+  }, { css: shown, PARTS });
+  ok('the CSS in the panel is the CSS drawing the paper behind it',
+     PARTS.every((k, i) => live[i] === made[i]),
+     PARTS.map((k, i) => live[i] === made[i] ? '' : `${k}: ${live[i]} ||| ${made[i]}`)
+       .filter(Boolean).join('  //  ').slice(0, 300));
+  ok('and the paper really is the whole window', await page.$eval('#sheet', n => {
+    const r = n.getBoundingClientRect();
+    return r.width === window.innerWidth && r.height === window.innerHeight
+      && r.left === 0 && r.top === 0;
+  }), '');
+}
+
+// ---- the gear ------------------------------------------------------------
+
+{
+  ok('it opens as paper, with nothing on it', await page.isHidden('#panel'),
+     'the settings were already open');
+  ok('and the gear says so', await page.getAttribute('#gearBtn', 'aria-expanded') === 'false',
+     await page.getAttribute('#gearBtn', 'aria-expanded'));
+
+  await page.click('#gearBtn');
+  ok('the gear opens the settings', await page.isVisible('#panel'));
+  ok('and says so', await page.getAttribute('#gearBtn', 'aria-expanded') === 'true');
+  ok('with the focus inside them, not left on the gear',
+     await page.evaluate(() => document.activeElement.id) === 'rulingSel',
+     await page.evaluate(() => document.activeElement.id));
+  ok('and the gear still reachable on top of them',
+     await page.evaluate(() => {
+       const r = document.getElementById('gearBtn').getBoundingClientRect();
+       const on = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+       return !!on && on.closest('#gearBtn') !== null;
+     }), 'something is covering the gear');
+
+  await page.click('#gearBtn');
+  ok('the gear closes them again', await page.isHidden('#panel'));
+  ok('and hands the focus back', await page.evaluate(() => document.activeElement.id) === 'gearBtn',
+     await page.evaluate(() => document.activeElement.id));
+
+  await page.click('#gearBtn');
+  await page.keyboard.press('Escape');
+  ok('escape closes them', await page.isHidden('#panel'));
+  ok('and hands the focus back too',
+     await page.evaluate(() => document.activeElement.id) === 'gearBtn',
+     await page.evaluate(() => document.activeElement.id));
+  await page.keyboard.press('Escape');
+  ok('escape with them already shut does nothing at all',
+     await page.isHidden('#panel') && (await page.evaluate(() => window.CLI)) !== null);
+
+  await page.click('#gearBtn');
+  await page.mouse.click(900, 400);                       // the paper, not the panel
+  ok('and so does a press on the paper', await page.isHidden('#panel'));
+
+  await openPanel();
+  ok('a control inside them can actually be used',
+     await page.isVisible('#rulingSel') && await page.isEnabled('#rulingSel'));
+  await page.click('#gearBtn');
 }
 
 // ---- the spacing really is the spacing ----------------------------------
@@ -205,6 +275,48 @@ for (const ruling of ['ruled', 'graph', 'dots', 'isometric', 'handwriting', 'mus
   ok(`${ruling}: and marks about as much of the sheet`,
      more > 0 && Math.abs(css.marked - svg.marked) / more < 0.25,
      `css ${css.marked}, svg ${svg.marked}, of ${css.of}`);
+}
+
+// ---- the thinnest rule the page offers is still drawn --------------------
+
+/* The check the whole page turns on, and the one it did not have.
+
+   A quarter of a millimetre — the weight it opens at — is 0.945 of a pixel
+   on an ordinary screen, and a repeating gradient left to size itself is
+   rasterised once across the whole element: forty-odd stripes into one
+   image, point-sampled, and five of thirty lines simply are not there. It
+   looks like paper with the ruling worn off in bands. Sized to one period
+   the browser draws one tile and repeats it, and every line is drawn.
+
+   Every other check here uses a heavier line, because a heavier line is
+   easier to measure — which is exactly why none of them noticed. This one
+   uses the default, at one device pixel to the CSS pixel, and asks for two
+   things: that the lines are all there, and that the gaps between them are
+   all the same. The second is what the bug breaks loudest — 27 px, then 53,
+   then 27. */
+{
+  for (const [ruling, spacing, apart] of [['ruled', 7.1, 7.1], ['graph', 5, 5],
+                                          ['music', 2.2, 2.2]]) {
+    const a = await ask({ ruling, paper: 'a5', spacing, weight: 0.25,
+                          margin: false, holes: false });
+    const p = await profileOf(await sheetShot(a.css));
+    const ys = bands(p.rows);
+    const gaps = ys.slice(1).map((y, i) => y - ys[i]);
+    const spread = Math.max(...gaps) - Math.min(...gaps);
+    /* Against the flat lines in the SVG rather than the whole tally, since
+       squared paper counts its uprights in that too. Two of leeway, because
+       a rule sitting on the very top or bottom edge is half off the sheet
+       and the border is trimmed before anything is measured. */
+    const flat = [...a.svg.matchAll(/<line x1="[-\d.]+" y1="([-\d.]+)" x2="[-\d.]+" y2="([-\d.]+)"/g)]
+      .filter((m) => m[1] === m[2]).length;
+    ok(`${ruling} at a quarter of a millimetre draws every rule it counts`,
+       ys.length >= flat - 2, `drew ${ys.length}, the SVG has ${flat}`);
+    /* Music alternates a step and a gap on purpose; the rest should not vary
+       by more than the pixel a sub-pixel line rounds into. */
+    ok(`and the gaps between them are even`,
+       ruling === 'music' ? spread < apart * PX * 3.2 : spread <= 2,
+       `${ys.length} rules, gaps ${Math.min(...gaps)}–${Math.max(...gaps)} px`);
+  }
 }
 
 // ---- each ruling is the thing it is called ------------------------------
@@ -365,6 +477,7 @@ for (const ruling of ['ruled', 'graph', 'dots', 'isometric', 'handwriting', 'mus
 {
   await page.reload();
   await page.waitForFunction(() => window.CLI);
+  await openPanel();
   await page.selectOption('#rulingSel', 'music');
   ok('choosing Music sets the spacing to a stave spacing',
      await page.inputValue('#spacingIn') === '2.2', await page.inputValue('#spacingIn'));
@@ -378,6 +491,7 @@ for (const ruling of ['ruled', 'graph', 'dots', 'isometric', 'handwriting', 'mus
 // ---- the two saves -------------------------------------------------------
 
 {
+  await openPanel();
   await page.selectOption('#rulingSel', 'graph');
   await page.selectOption('#sizeSel', 'a5');
   const svgDl = page.waitForEvent('download');

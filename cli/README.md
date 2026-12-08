@@ -666,6 +666,12 @@ to remember that it happened.
       actually being written: `paper` takes a `png` flag rather than always
       drawing one and throwing it away.
 
+      The page opens as paper with every control behind a gear, which costs
+      the command line nothing — a job sets the real controls whether or not
+      anybody can see them — but costs the *by-hand* half of its check in
+      `tests/test-cli.mjs` a press on the gear first. Worth knowing before
+      writing one against a page that hides its own controls.
+
       It is also the first to catch a control going wrong *silently* in a way
       none of the three traps below covers. A `<input type="color">` handed
       something it cannot parse keeps the colour it had and says nothing at

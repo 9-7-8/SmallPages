@@ -2128,6 +2128,10 @@ const ihdrOf = (file) => {
     tab.on("pageerror", (e) => errs.push(e.message));
     await tab.goto("http://127.0.0.1:8099/lined-paper.html");
     await tab.waitForFunction(() => window.CLI);
+    /* The page is paper and nothing else until the gear is pressed, so a
+       hand reaching for a control has to open the settings first. */
+    await tab.click("#gearBtn");
+    await tab.waitForSelector("#panel", { state: "visible" });
 
     await tab.selectOption("#rulingSel", "ruled");
     await tab.fill("#spacingIn", "5");
