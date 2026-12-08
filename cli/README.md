@@ -640,9 +640,9 @@ to remember that it happened.
       writing a file with a black square in it.
 
 - [x] **`lined-paper.html`** &mdash; `sheet` and `rulings`, with `--ruling
-      --spacing --weight --paper --landscape --preset --paper-colour
-      --line-colour --margin-colour --margin --margin-at --holes --out
-      --format --dpi`.
+      --ruled --spacing --weight --paper --landscape --preset --paper-colour
+      --line-colour --margin-colour --margin --margin-side --margin-at
+      --holes --out --format --dpi`.
 
       ```
       node cli/run.mjs lined-paper --ruling graph --spacing 4 --out grid.css
@@ -665,6 +665,14 @@ to remember that it happened.
       The rasterising is the one slow part, so it only happens when a PNG is
       actually being written: `paper` takes a `png` flag rather than always
       drawing one and throwing it away.
+
+      `--ruled wide|college|narrow` is a name for a spacing and nothing else,
+      so it goes in after the ruling that resets the box and before a
+      `--spacing` said outright, and the answer stops calling the result by
+      that name once it is no longer one of the three. `rulings` lists them
+      with the fractions of an inch they came from. The page's own *Custom*
+      entry is in the box to be read rather than chosen, so `--ruled custom`
+      is refused with the three real names.
 
       The page opens as paper with every control behind a gear, which costs
       the command line nothing — a job sets the real controls whether or not

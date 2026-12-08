@@ -2084,6 +2084,39 @@ const ihdrOf = (file) => {
     names.rulings.map((r) => r.id).join(" "));
   ok("and names a default paper", names.papers.filter((p) => p.default).length === 1
     && names.papers.find((p) => p.default).id === "a4", "");
+  ok("and lists the three sizes ruled paper is sold in",
+    names.ruled.map((r) => r.id).join(" ") === "wide college narrow",
+    names.ruled.map((r) => r.id).join(" "));
+
+  /* A named size is a spacing, so --spacing after it has to win and the
+     answer has to stop calling it by that name. */
+  const wide = await json("lined-paper", "--ruled", "wide", "--paper", "a5");
+  ok("--ruled wide is 11/32 of an inch, in millimetres",
+    wide.spacing === 8.73 && wide.ruled === "wide", `${wide.spacing} / ${wide.ruled}`);
+  ok("and gives a sheet the right number of rules for it",
+    wide.lines === Math.floor(210 / 8.73) + 1, `${wide.lines} rules`);
+  const over = await json("lined-paper", "--ruled", "wide", "--spacing", "9", "--paper", "a5");
+  ok("a spacing said after a name wins, and is nobody's name",
+    over.spacing === 9 && over.ruled === null, `${over.spacing} / ${over.ruled}`);
+  const badSize = await run("lined-paper", "--ruled", "enormous");
+  ok("a size the page has not got is refused with the ones it has",
+    badSize.code !== 0 && /wide, college, narrow/.test(badSize.err),
+    badSize.err.trim().slice(0, 120));
+
+  /* Either edge, and the CSS has to say which rather than working out a
+     number from the paper — the paper on screen is the window. */
+  const rightward = await json("lined-paper", "--margin", "--margin-side", "right",
+    "--margin-at", "30");
+  ok("--margin-side right measures in from the right edge",
+    /right 30mm top 0/.test(rightward.css) && rightward.marginSide === "right",
+    rightward.css.split("\n").find((l) => l.includes("position")) || "");
+  const leftward = await json("lined-paper", "--margin", "--margin-at", "30");
+  ok("and left is the default, measured from the other one",
+    /left 30mm top 0/.test(leftward.css) && leftward.marginSide === "left",
+    leftward.css.split("\n").find((l) => l.includes("position")) || "");
+  const badSide = await run("lined-paper", "--margin", "--margin-side", "middle");
+  ok("and a third side is a sentence", badSide.code !== 0 && /left, right/.test(badSide.err),
+    badSide.err.trim().slice(0, 120));
 
   const bad = await run("lined-paper", "--ruling", "tartan");
   ok("a ruling the page has not got is refused with the ones it has",

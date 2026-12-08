@@ -737,6 +737,15 @@ Suites are named for the page they exercise. The ones worth knowing about:
   that the gaps between them are all the same — the second is what the bug
   breaks loudest, 27 px then 53 then 27.
 
+  The named ruled sizes and the margin line's side are checked the same way
+  round: not that a select changed, but that the paper came out 8.73 mm
+  apart when the box said wide, and that a right-hand margin lands the same
+  distance in from the right edge of a 210 mm sheet (read off the SVG) and
+  from the right edge of a 1280 px window (read off the screen). Those are
+  two different distances from the left, which is the whole point of
+  measuring from the edge, and a check that looked at either one alone would
+  pass on a page that only got that one right.
+
   Then the settings, which are behind a gear and not on the paper: that it
   opens shut, that the gear works both ways, that Escape and a press on the
   paper close it, that the focus goes in and comes back, and that the gear

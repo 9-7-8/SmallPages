@@ -147,7 +147,10 @@ async function svgShot(svg, mm) {
   ok('and in inches as well', tally.includes('8.27 × 11.69 in'), tally);
   ok('and counts the rules on it', /\b42 lines\b/.test(tally), tally);
   ok('the ruling box opens on Ruled', await page.inputValue('#rulingSel') === 'ruled');
-  ok('at college ruling, 7.1 mm', await page.inputValue('#spacingIn') === '7.1');
+  ok('at college ruling, 7.14 mm — nine thirty-seconds of an inch',
+     await page.inputValue('#spacingIn') === '7.14', await page.inputValue('#spacingIn'));
+  ok('and says which ruled paper that is',
+     await page.inputValue('#ruledSel') === 'college', await page.inputValue('#ruledSel'));
   ok('the paper opens white, not themed',
      (await page.inputValue('#paperCol')).toLowerCase() === '#fffefa',
      await page.inputValue('#paperCol'));
@@ -252,7 +255,10 @@ for (const spacing of [5, 7.1, 10]) {
 // ---- the three drawings agree -------------------------------------------
 
 for (const ruling of ['ruled', 'graph', 'dots', 'isometric', 'handwriting', 'music']) {
-  const a = await ask({ ruling, paper: 'a5', margin: true, holes: true, weight: 0.5 });
+  /* One of them with the margin on the far side, so the edge the line is
+     measured from is in this comparison too. */
+  const a = await ask({ ruling, paper: 'a5', margin: true, holes: true, weight: 0.5,
+                        marginSide: ruling === 'graph' ? 'right' : 'left' });
   const css = await profileOf(await sheetShot(a.css));
   const svg = await profileOf(await svgShot(a.svg, a.mm));
   ok(`${ruling}: the SVG is the same size as the CSS sheet`,
@@ -485,7 +491,99 @@ for (const ruling of ['ruled', 'graph', 'dots', 'isometric', 'handwriting', 'mus
      (await page.textContent('#spacingLabel')) === 'Between staff lines',
      await page.textContent('#spacingLabel'));
   await page.selectOption('#rulingSel', 'ruled');
-  ok('and back again', await page.inputValue('#spacingIn') === '7.1');
+  ok('and back again', await page.inputValue('#spacingIn') === '7.14',
+     await page.inputValue('#spacingIn'));
+}
+
+// ---- wide, college, narrow ----------------------------------------------
+
+/* The three sizes ruled paper is actually sold in, which were a datalist on
+   the spacing box nobody would ever find. Each one is a spacing and nothing
+   more, so the check is that the name puts the number in and that the paper
+   really comes out at that number — not that a select changed. */
+{
+  await openPanel();
+  await page.selectOption('#rulingSel', 'ruled');
+  ok('the named sizes are only offered for ruled paper',
+     await page.isVisible('#ruledRow'), 'the row is not there on ruled paper');
+  await page.selectOption('#rulingSel', 'graph');
+  ok('and not for squared paper, which has none', await page.isHidden('#ruledRow'));
+  await page.selectOption('#rulingSel', 'ruled');
+
+  for (const [name, apart] of [['wide', 8.73], ['college', 7.14], ['narrow', 6.35]]) {
+    await page.selectOption('#ruledSel', name);
+    ok(`${name} ruled puts ${apart} in the spacing box`,
+       await page.inputValue('#spacingIn') === String(apart),
+       await page.inputValue('#spacingIn'));
+    const a = await ask({ paper: 'a5', weight: 0.4, margin: false, holes: false });
+    const p = await profileOf(await sheetShot(a.css));
+    const ys = bands(p.rows);
+    const gaps = ys.slice(1).map((y, i) => y - ys[i]);
+    const mean = gaps.reduce((t, g) => t + g, 0) / gaps.length / PX;
+    ok(`and the paper really comes out ${apart} mm apart`,
+       Math.abs(mean - apart) < 0.1, `${ys.length} rules, ${mean.toFixed(3)} mm apart`);
+  }
+
+  /* The three are the three. A spacing of somebody's own is not one of them
+     and the box has to say so rather than leaving the last name showing. */
+  await page.fill('#spacingIn', '9');
+  await page.dispatchEvent('#spacingIn', 'input');
+  ok('a spacing of your own reads as Custom',
+     await page.inputValue('#ruledSel') === 'custom', await page.inputValue('#ruledSel'));
+  ok('and Custom cannot be chosen, only arrived at',
+     await page.$eval('#ruledSel option[value="custom"]', (o) => o.disabled), '');
+  await page.selectOption('#ruledSel', 'college');
+  ok('and a name picks the size up again',
+     await page.inputValue('#spacingIn') === '7.14'
+     && await page.inputValue('#ruledSel') === 'college', '');
+  await page.click('#gearBtn');
+}
+
+// ---- the margin line down either edge ------------------------------------
+
+/* A right-hand margin is measured in from the right edge rather than across
+   from nought, which is the only way it can mean the same thing on a sheet
+   of A4 and on a window twice as wide. Both of those are checked: the sheet
+   through the SVG, the window through what is actually on screen. */
+{
+  const at = 36;
+  const right = await ask({ ruling: 'blank', paper: 'a4', turn: 'portrait',
+                            margin: true, marginAt: at, marginSide: 'right', holes: false });
+  ok('the CSS measures a right-hand margin in from the right',
+     /background-position:\s*right 36mm top 0/.test(right.css),
+     right.css.split('\n').find((l) => l.includes('position')) || right.css);
+  const line = (right.svg.match(/<line [^>]*stroke="#e4737c"[^>]*\/>/) || [''])[0];
+  const x = Number((line.match(/x1="([-\d.]+)"/) || [])[1]);
+  ok('and the SVG puts it the same distance in from the sheet edge',
+     Math.abs((210 - x) - at) < 0.3, `x = ${x} on a 210 mm sheet`);
+
+  const p = await profileOf(await sheetShot(right.css));
+  const xs = bands(p.cols);
+  ok('a sheet drawn from that CSS has one line, over on the right',
+     xs.length === 1 && Math.abs((p.W - xs[0]) / PX - at) < 0.7,
+     `columns at ${xs} of ${p.W} px`);
+
+  /* And on the paper itself, which is the window and not the sheet. A sheet
+     of A4 is 210 mm and the window is wider than that, so a margin measured
+     across from nought would land in the middle of the screen; measured in
+     from the edge it lands where the edge is. */
+  await ask({ marginSide: 'right' });
+  const screen = await profileOf(
+    (await page.locator('#sheet').screenshot()).toString('base64'));
+  const sx = bands(screen.cols);
+  ok('and the paper on screen measures it from the window edge, not the sheet',
+     sx.length === 1 && Math.abs((screen.W - sx[0]) / PX - at) < 0.7,
+     `columns at ${sx} of a ${screen.W} px window`
+     + `, which is ${(screen.W / PX).toFixed(0)} mm across`);
+
+  await ask({ marginSide: 'left' });
+  const leftScreen = await profileOf(
+    (await page.locator('#sheet').screenshot()).toString('base64'));
+  const lx = bands(leftScreen.cols);
+  ok('and the left-hand one from the other edge',
+     lx.length === 1 && Math.abs(lx[0] / PX - at) < 0.7,
+     `columns at ${lx} of a ${leftScreen.W} px window`);
+  await ask({ marginAt: 32 });
 }
 
 // ---- the two saves -------------------------------------------------------

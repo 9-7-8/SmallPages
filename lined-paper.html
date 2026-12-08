@@ -109,6 +109,8 @@
   .knobs .checks { display: flex; gap: 1rem; flex-wrap: wrap; font-size: 0.8rem; }
   .knobs .swatches { display: flex; gap: 0.4rem; flex-wrap: wrap; }
   .knobs .swatches button { font-size: 0.7rem; padding: 0.3rem 0.6rem; }
+  .knobs .hint { margin: 0.15rem 0 0; font-size: 0.7rem; color: var(--text-faint); }
+  .knobs [hidden] { display: none; }
 
   .tally {
     margin-top: 1.1rem; font-size: 0.72rem; color: var(--text-faint);
@@ -174,16 +176,16 @@
         <select id="rulingSel"></select>
       </div>
 
+      <div class="field" id="ruledRow" hidden>
+        <label for="ruledSel">Ruled as</label>
+        <select id="ruledSel"></select>
+        <p class="hint" id="ruledNote"></p>
+      </div>
+
       <div class="row">
         <div class="field">
           <label for="spacingIn" id="spacingLabel">Line spacing</label>
-          <input type="number" id="spacingIn" min="1" max="40" step="0.05" value="7.1"
-                 list="spacings">
-          <datalist id="spacings">
-            <option value="8.7">Wide ruled</option>
-            <option value="7.1">College ruled</option>
-            <option value="6.35">Narrow ruled</option>
-          </datalist>
+          <input type="number" id="spacingIn" min="1" max="40" step="0.01" value="7.14">
         </div>
         <div class="field">
           <label for="weightIn">Line weight</label>
@@ -214,13 +216,21 @@
 
       <div class="row">
         <div class="field">
-          <label for="marginIn">Margin at</label>
-          <input type="number" id="marginIn" min="5" max="120" step="1" value="32">
+          <label for="marginSideSel">Margin side</label>
+          <select id="marginSideSel">
+            <option value="left">Down the left</option>
+            <option value="right">Down the right</option>
+          </select>
         </div>
         <div class="field">
-          <label for="marginCol">Margin line</label>
-          <input type="color" id="marginCol" value="#e4737c">
+          <label for="marginIn">In from that edge</label>
+          <input type="number" id="marginIn" min="5" max="120" step="1" value="32">
         </div>
+      </div>
+
+      <div class="field">
+        <label for="marginCol">Margin line</label>
+        <input type="color" id="marginCol" value="#e4737c">
       </div>
 
       <div class="row">
@@ -277,7 +287,14 @@
         keeps what you type.</p>
         <p>The window has no edges, so the ruling runs on past where a sheet would end. The
         <b>paper size</b> is for the printer and the saved files: that is what decides where the
-        margin line and the punch holes fall, and how much of a sheet you are looking at.</p>
+        punch holes fall and how much of a sheet you are looking at. The margin line is the one
+        thing measured from an edge rather than from the top left, so a right-hand one sits the
+        same distance in from the right of a sheet of A4 and from the right of the window.</p>
+        <p><b>Wide, college and narrow</b> are the three sizes ruled paper is cut in &mdash;
+        eleven, nine and eight thirty-seconds of an inch, which are 8.73, 7.14 and
+        6.35&nbsp;mm. Wide is also sold as legal ruled and college as medium ruled, which is
+        the same paper under another label. The spacing box takes any number at all, and the
+        list above it says <i>Custom</i> when it is holding one.</p>
         <p><b>The paper is the page.</b> Pages here declare no colour and take the theme's; this
         one declares three, because what it is showing you <em>is</em> a colour.
         <a href="hex-clock.html">Hex Clock</a> is the only other one that breaks the rule, and
@@ -331,14 +348,26 @@ const PAPERS = [
 /* Each ruling says what its spacing means, because the one box on the left
    means a different distance in each of them, and what it opens at. */
 const RULINGS = [
-  { id: "ruled", name: "Ruled", label: "Line spacing", spacing: 7.1,
-    note: "wide is 8.7, college 7.1, narrow 6.35" },
+  { id: "ruled", name: "Ruled", label: "Line spacing", spacing: 7.14,
+    note: "wide, college or narrow — see the ruled sizes" },
   { id: "graph", name: "Graph", label: "Square", spacing: 5 },
   { id: "dots", name: "Dot grid", label: "Dot spacing", spacing: 5 },
   { id: "isometric", name: "Isometric", label: "Triangle side", spacing: 5 },
   { id: "handwriting", name: "Handwriting", label: "Writing band", spacing: 8 },
   { id: "music", name: "Music", label: "Between staff lines", spacing: 2.2 },
-  { id: "blank", name: "Blank", label: "Nothing to space", spacing: 7.1 },
+  { id: "blank", name: "Blank", label: "Nothing to space", spacing: 7.14 },
+];
+
+/* The ruled sizes people actually ask for by name, in the inches they were
+   cut at before anybody measured them in millimetres: eleven, nine and eight
+   thirty-seconds. "Legal" and "medium" are the other names for the first two
+   and are what some shops label them, which is worth saying in the list
+   rather than leaving somebody to guess. The spacing box still takes any
+   number, and the list says Custom when it holds one of its own. */
+const RULED = [
+  { id: "wide", name: "Wide ruled", mm: 8.73, note: "11/32 in — also sold as legal ruled" },
+  { id: "college", name: "College ruled", mm: 7.14, note: "9/32 in — also sold as medium ruled" },
+  { id: "narrow", name: "Narrow ruled", mm: 6.35, note: "1/4 in" },
 ];
 
 const PRESETS = [
@@ -350,6 +379,11 @@ const PRESETS = [
 ];
 
 const rulingOf = (id) => RULINGS.find((r) => r.id === id) || RULINGS[0];
+
+/* Which named size a spacing is, to a hundredth of a millimetre, or nothing
+   if it is somebody's own number. */
+const ruledAt = (spacing) =>
+  RULED.find((r) => Math.abs(r.mm - spacing) < 0.005) || null;
 
 /* Everything the knobs are saying, as plain numbers. */
 function spec() {
@@ -364,6 +398,7 @@ function spec() {
     lineColour: el("lineCol").value,
     margin: el("marginChk").checked,
     marginAt: Math.max(1, Number(el("marginIn").value) || 1),
+    marginSide: el("marginSideSel").value,
     marginColour: el("marginCol").value,
     holes: el("holesChk").checked,
     size: paper.id, sizeName: paper.name, punch: paper.punch, turned, w, h,
@@ -389,7 +424,12 @@ function familiesOf(s) {
     }
   }
   if (s.margin) {
-    out.push({ kind: "single", axis: "x", at: s.marginAt, width: Math.max(w, 0.3), colour: s.marginColour });
+    /* Measured in from an edge rather than across from nought, because the
+       right-hand one has to mean the same thing on a sheet of A4 and on a
+       window twice as wide — and `background-position: right 32mm` is a
+       thing CSS can say. */
+    out.push({ kind: "single", from: s.marginSide, at: s.marginAt,
+               width: Math.max(w, 0.3), colour: s.marginColour });
   }
 
   if (s.ruling === "ruled") {
@@ -489,9 +529,10 @@ function cssOf(s, families) {
            `${mm(f.stepX)} ${mm(f.stepY)}`,
            `${mm(f.atX - f.stepX / 2)} ${mm(f.atY - f.stepY / 2)}`, "repeat");
     } else if (f.kind === "single") {
+      /* Upright, always — the margin line is the only one of these, and the
+         four-value form is what lets it be measured in from either edge. */
       push(`linear-gradient(${f.colour}, ${f.colour})`,
-           f.axis === "x" ? `${mm(f.width)} 100%` : `100% ${mm(f.width)}`,
-           f.axis === "x" ? `${mm(f.at)} 0` : `0 ${mm(f.at)}`, "no-repeat");
+           `${mm(f.width)} 100%`, `${f.from} ${mm(f.at)} top 0`, "no-repeat");
     } else if (f.kind === "ring") {
       /* A tile the size of the hole rather than a gradient the size of the
          sheet with a 3 mm circle somewhere in it — the same argument as
@@ -592,10 +633,11 @@ function svgOf(s, families) {
         + `rx="${round(f.rx)}" ry="${round(f.ry)}" fill="${f.colour}"/></pattern>`);
       parts.push(`<rect width="${s.w}" height="${s.h}" fill="url(#${id})"/>`);
     } else if (f.kind === "single") {
-      const [x1, y1, x2, y2] = f.axis === "x"
-        ? [f.at + f.width / 2, 0, f.at + f.width / 2, s.h]
-        : [0, f.at + f.width / 2, s.w, f.at + f.width / 2];
-      parts.push(`<line x1="${round(x1)}" y1="${round(y1)}" x2="${round(x2)}" y2="${round(y2)}" `
+      /* The same line, read off the edge the CSS measures it from. */
+      const x = f.from === "right"
+        ? s.w - f.at - f.width / 2
+        : f.at + f.width / 2;
+      parts.push(`<line x1="${round(x)}" y1="0" x2="${round(x)}" y2="${round(s.h)}" `
         + `stroke="${f.colour}" stroke-width="${round(f.width)}"/>`);
     } else if (f.kind === "ring") {
       parts.push(`<circle cx="${round(f.x)}" cy="${round(f.y)}" r="${round(f.r - f.width / 2)}" `
@@ -644,6 +686,20 @@ function fill() {
     o.textContent = r.name;
     el("rulingSel").appendChild(o);
   }
+  for (const r of RULED) {
+    const o = document.createElement("option");
+    o.value = r.id;
+    o.textContent = `${r.name} — ${r.mm} mm`;
+    el("ruledSel").appendChild(o);
+  }
+  /* Shown when the spacing is nobody's standard, and not choosable, because
+     the way to get a custom spacing is to type one in the box below it. */
+  const custom = document.createElement("option");
+  custom.value = "custom";
+  custom.textContent = "Custom";
+  custom.disabled = true;
+  el("ruledSel").appendChild(custom);
+
   for (const p of PAPERS) {
     const o = document.createElement("option");
     o.value = p.id;
@@ -687,6 +743,13 @@ function draw() {
   sheet.setAttribute("aria-label", describe(s, families));
 
   el("spacingLabel").textContent = rulingOf(s.ruling).label;
+
+  /* The named sizes belong to ruled paper and nowhere else, and the one
+     showing is whichever the spacing box has landed on. */
+  const named = ruledAt(s.spacing);
+  el("ruledRow").hidden = s.ruling !== "ruled";
+  el("ruledSel").value = named ? named.id : "custom";
+  el("ruledNote").textContent = named ? named.note : "whatever the box below says";
   el("pagesize").textContent =
     `@page { size: ${mm(s.w)} ${mm(s.h)}; margin: 0; }`;
   el("cssout").textContent = css.text;
@@ -702,9 +765,11 @@ function draw() {
 
 function describe(s, families) {
   const r = rulingOf(s.ruling);
-  const bits = [`${r.name.toLowerCase()} paper`, `${s.sizeName}${s.turned ? " landscape" : ""}`];
+  const named = s.ruling === "ruled" ? ruledAt(s.spacing) : null;
+  const bits = [`${(named ? named.name : r.name).toLowerCase()} paper`,
+                `${s.sizeName}${s.turned ? " landscape" : ""}`];
   if (s.ruling !== "blank") bits.push(`${r.label.toLowerCase()} ${s.spacing} mm`);
-  if (s.margin) bits.push(`margin line at ${s.marginAt} mm`);
+  if (s.margin) bits.push(`margin line ${s.marginAt} mm in from the ${s.marginSide}`);
   if (s.holes) bits.push("punch holes");
   return "A sheet of " + bits.join(", ") + ".";
 }
@@ -752,12 +817,24 @@ const stem = () => {
 };
 
 for (const id of ["rulingSel", "spacingIn", "weightIn", "paperCol", "lineCol",
-                  "marginChk", "marginIn", "marginCol", "holesChk", "sizeSel", "turnSel"]) {
+                  "marginChk", "marginIn", "marginSideSel", "marginCol", "holesChk",
+                  "sizeSel", "turnSel"]) {
   el(id).addEventListener("input", () => {
     if (id === "rulingSel") el("spacingIn").value = rulingOf(el("rulingSel").value).spacing;
     draw();
   });
 }
+
+/* A named size is a spacing and nothing else, so it writes one into the box
+   rather than being carried about beside it — and the box writing the name
+   back is `draw`'s business, which is where a number became a name above. */
+el("ruledSel").addEventListener("input", () => {
+  const named = RULED.find((r) => r.id === el("ruledSel").value);
+  if (!named) return;
+  el("spacingIn").value = String(named.mm);
+  draw();
+  say(`${named.name}, ${named.note}.`);
+});
 
 el("printBtn").addEventListener("click", () => window.print());
 
@@ -833,6 +910,10 @@ window.CLI = {
       return {
         rulings: RULINGS.map((r) => ({ id: r.id, name: r.name, means: r.label,
                                        spacing: r.spacing, note: r.note || null })),
+        ruled: RULED.map((r) => ({ id: r.id, name: r.name, mm: r.mm, note: r.note,
+                                   default: r.mm === rulingOf("ruled").spacing })),
+        marginSides: [...el("marginSideSel").options].map((o) => ({
+          id: o.value, name: o.textContent })),
         papers: PAPERS.map((p) => ({ id: p.id, name: p.name, mm: p.mm,
                                      default: p.id === "a4" })),
         presets: PRESETS,
@@ -852,6 +933,17 @@ window.CLI = {
         wantOption(el("rulingSel"), o.ruling, "the ruling");
         el("spacingIn").value = rulingOf(o.ruling).spacing;
       }
+      /* A named size is a spacing, so it goes in before one asked for
+         outright and after the ruling that resets it. `Custom` is in the box
+         to be read rather than chosen, so it is not offered here. */
+      if (o.ruled != null) {
+        const named = RULED.find((r) => r.id === String(o.ruled).toLowerCase());
+        if (!named) {
+          throw new Error(`the ruled sizes are ${RULED.map((r) => r.id).join(", ")}`
+            + ` — not ${o.ruled}. Any other spacing is a number`);
+        }
+        el("spacingIn").value = String(named.mm);
+      }
       if (o.spacing != null) wantNumber(el("spacingIn"), o.spacing, "the spacing");
       if (o.weight != null) wantNumber(el("weightIn"), o.weight, "the line weight");
       if (o.paper != null) wantOption(el("sizeSel"), o.paper, "the paper");
@@ -868,6 +960,7 @@ window.CLI = {
       if (o.marginColour != null) wantColour(el("marginCol"), o.marginColour, "the margin colour");
       if (o.margin != null) el("marginChk").checked = !!o.margin;
       if (o.marginAt != null) wantNumber(el("marginIn"), o.marginAt, "the margin");
+      if (o.marginSide != null) wantOption(el("marginSideSel"), o.marginSide, "the margin side");
       if (o.holes != null) el("holesChk").checked = !!o.holes;
 
       draw();
@@ -878,9 +971,12 @@ window.CLI = {
         paper: s.size, paperName: s.sizeName, turned: s.turned,
         mm: [s.w, s.h],
         inches: [Math.round((s.w / MM) * 100) / 100, Math.round((s.h / MM) * 100) / 100],
-        spacing: s.spacing, weight: s.width,
+        spacing: s.spacing,
+        ruled: s.ruling === "ruled" ? (ruledAt(s.spacing)?.id ?? null) : null,
+        weight: s.width,
         colours: { paper: s.paperColour, line: s.lineColour, margin: s.marginColour },
         margin: s.margin ? s.marginAt : null,
+        marginSide: s.margin ? s.marginSide : null,
         holes: s.holes,
         layers: css.image.length,
         lines: families.filter((f) => f.kind === "lines")

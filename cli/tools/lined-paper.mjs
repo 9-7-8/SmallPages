@@ -8,7 +8,7 @@
 
        node cli/run.mjs lined-paper sheet
        node cli/run.mjs lined-paper --ruling graph --spacing 4 --out grid.css
-       node cli/run.mjs lined-paper --paper letter --margin --holes --out sheet.svg
+       node cli/run.mjs lined-paper --ruled wide --margin --margin-side right --out sheet.svg
        node cli/run.mjs lined-paper --ruling music --out stave.png --dpi 600
        node cli/run.mjs lined-paper rulings
 
@@ -48,6 +48,9 @@ The sheet
 
   --ruling <name>               ruled, graph, dots, isometric, handwriting,
                                 music or blank. Default ruled
+  --ruled wide|college|narrow   which ruled paper, for the ruled ruling. A
+                                name for a spacing and nothing more, so
+                                --spacing after it wins. Default college
   --spacing <mm>                what the ruling is spaced at. Means a
                                 different distance in each one — \`rulings\`
                                 says which — and defaults to that ruling's own
@@ -67,7 +70,8 @@ Colour
 Extras
 
   --margin                      draw a margin line
-  --margin-at <mm>              where it goes. Default 32
+  --margin-side left|right      which edge it runs down. Default left
+  --margin-at <mm>              how far in from that edge. Default 32
   --holes                       draw the punch holes that paper is filed on —
                                 four at 80 mm on the A series, three at 4¼
                                 inches on the American sizes
@@ -87,8 +91,8 @@ Anywhere
 With no --out nothing is written: you get the sheet's measurements and its
 CSS, which is the page as it opens with the declarations printed underneath.`;
 
-const KNOWN = ["ruling", "spacing", "weight", "paper", "landscape", "preset",
-  "paper-colour", "line-colour", "margin-colour", "margin", "margin-at",
+const KNOWN = ["ruling", "ruled", "spacing", "weight", "paper", "landscape", "preset",
+  "paper-colour", "line-colour", "margin-colour", "margin", "margin-side", "margin-at",
   "holes", "out", "format", "dpi"];
 
 const ENDINGS = { ".css": "css", ".svg": "svg", ".png": "png" };
@@ -133,6 +137,7 @@ function destination(flags) {
 function asked(flags) {
   return {
     ruling: flags.ruling,
+    ruled: flags.ruled,
     spacing: flags.spacing === undefined ? undefined
       : number(flags.spacing, "--spacing"),
     weight: flags.weight === undefined ? undefined
@@ -146,6 +151,7 @@ function asked(flags) {
     margin: !!flags.margin,
     marginAt: flags["margin-at"] === undefined ? undefined
       : number(flags["margin-at"], "--margin-at"),
+    marginSide: flags["margin-side"],
     holes: !!flags.holes,
   };
 }
@@ -170,6 +176,11 @@ export async function run({ words, flags, open }) {
         ...rows(d.rulings.map((r) => [r.id,
           `${r.means.toLowerCase()}, ${r.spacing} mm`
             + (r.note ? dim(`   ${r.note}`) : "")])),
+        "",
+        `  ${bold("ruled sizes")}   ${dim("--ruled, on the ruled ruling")}`,
+        ...rows(d.ruled.map((r) => [r.id,
+          `${String(r.mm).padStart(5)} mm   ${r.name}`
+            + dim(`   ${r.note}`) + (r.default ? dim("   (default)") : "")])),
         "",
         `  ${bold("papers")}`,
         ...rows(d.papers.map((p) => [p.id,
@@ -232,7 +243,8 @@ export async function run({ words, flags, open }) {
         + dim(`   ${d.mm[0]} × ${d.mm[1]} mm · ${d.inches[0]} × ${d.inches[1]} in`),
       "",
       ...rows([
-        ["spacing", d.ruling === "blank" ? dim("nothing to space") : `${d.spacing} mm`],
+        ["spacing", d.ruling === "blank" ? dim("nothing to space")
+          : `${d.spacing} mm` + (d.ruled ? dim(`   ${d.ruled} ruled`) : "")],
         ["line weight", `${d.weight} mm`],
         ["rules drawn", d.lines ? String(d.lines) : dim("none — it is dots or nothing")],
         ["gradient layers", String(d.layers)],
@@ -240,7 +252,8 @@ export async function run({ words, flags, open }) {
         ["lines", `${swatch(d.colours.line)} ${d.colours.line}`],
         ["margin line", d.margin === null
           ? dim("off")
-          : `${swatch(d.colours.margin)} ${d.colours.margin}   at ${d.margin} mm`],
+          : `${swatch(d.colours.margin)} ${d.colours.margin}   `
+            + `${d.margin} mm in from the ${d.marginSide}`],
         ["punch holes", d.holes ? "drawn" : dim("off")],
       ]),
       "",
